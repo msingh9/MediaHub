@@ -7,18 +7,24 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div id="app">
-  <div id="top-bar">
-    <input id="search" type="text" placeholder="Search…">
-    <span id="kind-buttons">
-      <button data-kind="">All</button>
-      <button data-kind="photo">Photos</button>
-      <button data-kind="video">Videos</button>
-    </span>
-    <span id="count"></span>
-  </div>
-  <div id="content"></div>
-</div>
-<script src="/app.js"></script>
+<header>
+  <label for="q">Search</label>
+  <input id="q" type="search" autocomplete="off">
+  <span id="kind-buttons">
+    <button data-kind="" aria-pressed="true">All</button>
+    <button data-kind="photo" aria-pressed="false">Photos</button>
+    <button data-kind="video" aria-pressed="false">Videos</button>
+  </span>
+  <p id="total" aria-live="polite"></p>
+</header>
+<main id="groups"></main>
+<dialog id="viewer">
+  <button id="viewer-close" aria-label="Close">&times;</button>
+  <button id="viewer-prev" aria-label="Previous">&#8592;</button>
+  <button id="viewer-next" aria-label="Next">&#8594;</button>
+  <div id="viewer-media"></div>
+  <div id="viewer-details"></div>
+</dialog>
+<script src="/app.js" defer></script>
 </body>
 </html>
