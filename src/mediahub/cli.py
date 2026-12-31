@@ -13,7 +13,7 @@ from mediahub.prepare import run_prepare
 from mediahub.embed import run_embed, GemmaEmbedder
 from mediahub.describe import run_describe, OllamaUnavailable
 from mediahub.cluster import run_cluster
-from mediahub.db import connection
+from mediahub.db import connection, init_db
 
 
 def main(argv: list[str] | None = None) -> int:

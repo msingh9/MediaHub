@@ -19,6 +19,7 @@ from mediahub.cluster import (
     name_group,
     run_cluster,
 )
+from mediahub.cli import main
 
 
 # ---------------------------------------------------------------------------
@@ -315,19 +316,64 @@ def test_make_groups_largest_first(tmp_path: pathlib.Path):
 
 
 def test_make_groups_names(tmp_path: pathlib.Path):
-    """Cluster names use the two best tags."""
-    db, conn = _make_cluster_db(tmp_path, n=9)
-    run_cluster(conn, "test_model")
+    """Cluster names use the two best tags.
+
+    A tag in every picture of one group and nowhere else comes first.
+    A tag that all assets have does not appear.
+    """
+    db = tmp_path / "names.db"
+    init_db(db)
+    conn = sqlite3.connect(str(db))
+    # 6 assets: 3 with "alpha"+"common", 3 with "beta"+"common"
+    for i in range(6):
+        aid = i + 1
+        conn.execute(
+            "INSERT INTO assets (id, fingerprint, kind, size_bytes, created_at) "
+            "VALUES (?, ?, 'photo', 100, '2026-01-01T00:00:00+00:00')",
+            (aid, f"fp{aid}"),
+        )
+        conn.execute(
+            "INSERT INTO files (id, asset_id, root, path, size_bytes, mtime_ns, last_seen_at) "
+            "VALUES (?, ?, '/root', '/root/p%d.jpg', 100, 0, '2026-01-01T00:00:00+00:00')" % aid,
+            (aid, aid),
+        )
+        center = [1.0, 0.0, 0.0] if i < 3 else [0.0, 1.0, 0.0]
+        conn.execute(
+            "INSERT INTO embeddings (asset_id, model, frame, dim, vector) "
+            "VALUES (?, 'test_model', -1, 3, ?)",
+            (aid, _to_blob(np.array(center, dtype="<f4"))),
+        )
+        if i < 3:
+            tags = ["alpha", "common"]
+        else:
+            tags = ["beta", "common"]
+        conn.execute(
+            "INSERT INTO descriptions (asset_id, model, prompt_version, caption, tags, visible_text, created_at) "
+            "VALUES (?, 'm', 1, 'desc', ?, '', '2026-01-01T00:00:00+00:00')",
+            (aid, json.dumps(tags)),
+        )
+        mark_done(conn, aid, "prepare", "v")
+        mark_done(conn, aid, "embed", "test_model")
+        mark_done(conn, aid, "describe", "m")
+    conn.commit()
+    conn.close()
+
     with connection(db) as c:
+        n = run_cluster(c, "test_model")
+        assert n == 2
         names = c.execute(
             "SELECT id, name FROM clusters ORDER BY position"
         ).fetchall()
-        assert len(names) == 3
+        assert len(names) == 2
+        name_map = {cid: name for cid, name in names}
+        # "common" is in all assets → must NOT appear in any name
         for cid, name in names:
-            assert "&" in name
-            parts = name.split(" & ")
-            assert len(parts) == 2
-    conn.close()
+            assert "common" not in name
+        # "alpha" is in every picture of one group and nowhere else
+        # → must be the only tag with score > 0 in that group
+        # "beta" same for the other group
+        assert "alpha" in name_map.values()
+        assert "beta" in name_map.values()
 
 
 def test_make_groups_missing_files_excluded(tmp_path: pathlib.Path):
@@ -367,6 +413,16 @@ def test_make_groups_second_run_same(tmp_path: pathlib.Path):
     conn.close()
 
 
+def test_make_groups_count_capped_to_n(tmp_path: pathlib.Path):
+    """3 vectors with count=10 give 3 groups (count capped to n)."""
+    vectors = np.array(
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float32,
+    )
+    labels = make_groups(vectors, count=10)
+    assert len(np.unique(labels)) == 3
+
+
 def test_make_groups_error_preserves_old(tmp_path: pathlib.Path):
     """An error during the write leaves old groups in place."""
     db, conn = _make_cluster_db(tmp_path, n=9)
@@ -404,3 +460,35 @@ def test_run_cluster_empty_no_vectors(tmp_path: pathlib.Path):
         assert n == 0
         assert c.execute("SELECT COUNT(*) FROM clusters").fetchone()[0] == 0
         assert c.execute("SELECT COUNT(*) FROM cluster_members").fetchone()[0] == 0
+
+
+def test_cli_cluster_command(tmp_path: pathlib.Path):
+    """main(['cluster']) returns 0 with a valid database."""
+    # Create a minimal mediahub.toml
+    (tmp_path / "mediahub.toml").write_text(
+        '[settings]\nembed_model = "test_model"\n'
+    )
+    # Create a small database with one asset
+    db = tmp_path / "data"
+    db.mkdir()
+    db_path = db / "mediahub.db"
+    init_db(db_path)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO assets (id, fingerprint, kind, size_bytes, created_at) "
+        "VALUES (1, 'fp1', 'photo', 100, '2026-01-01T00:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO files (id, asset_id, root, path, size_bytes, mtime_ns, last_seen_at) "
+        "VALUES (1, 1, '/root', '/root/p1.jpg', 100, 0, '2026-01-01T00:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO embeddings (asset_id, model, frame, dim, vector) "
+        "VALUES (1, 'test_model', -1, 3, ?)",
+        (np.array([1.0, 0.0, 0.0], dtype="<f4").tobytes(),),
+    )
+    conn.commit()
+    conn.close()
+    # Run the cluster command
+    result = main(["cluster"])
+    assert result == 0

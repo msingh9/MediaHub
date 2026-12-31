@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import math
 import pathlib
 import sqlite3
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -41,6 +43,7 @@ def make_groups(vectors: np.ndarray, count: int) -> np.ndarray:
     ``count`` is never more than the number of vectors.
     """
     n = len(vectors)
+    count = max(1, min(count, n))
     if n == 0:
         return np.array([], dtype=np.intp)
     if n == 1:
@@ -71,39 +74,20 @@ def name_group(
     """Name a cluster from its members' tags.
 
     *member_tags* is a list of tag lists (one per member).
-    *all_tag_counts* maps tag -> how many members have it.
-    *total* is the number of assets in the group.
+    *all_tag_counts* maps tag -> how many **all** assets have it.
+    *total* is the number of **all** assets.
 
-    Score for a tag = (share of members with tag) * log(total / count).
-    Skip tags that only one asset has unless the group has one asset.
-    No good tag gives "Other".
-    Returns the two highest-scoring tags joined by " & ".
+    Returns the two highest-scoring tags joined by ", " or "Other".
     """
-    if total == 0:
-        return "Other"
-
-    scores: dict[str, float] = {}
-    for tags in member_tags:
-        seen: set[str] = set()
-        for tag in tags:
-            if tag in seen:
-                continue
-            seen.add(tag)
-            count = all_tag_counts.get(tag, 0)
-            if count == 0:
-                continue
-            # Skip tag that only one asset has, unless group has one asset
-            if count == 1 and total > 1:
-                continue
-            share = count / total
-            scores[tag] = scores.get(tag, 0.0) + share * math.log(total / count)
-
-    if not scores:
-        return "Other"
-
-    sorted_tags = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    top = [tag for tag, _ in sorted_tags[:2]]
-    return " & ".join(top)
+    size = len(member_tags)
+    in_group = Counter(t for tags in member_tags for t in set(tags))
+    scores = {
+        t: (n / size) * math.log(total / all_tag_counts[t])
+        for t, n in in_group.items()
+        if n > 1 or size == 1
+    }
+    best = sorted((t for t in scores if scores[t] > 0), key=lambda t: (-scores[t], t))[:2]
+    return ", ".join(best) or "Other"
 
 
 # ---------------------------------------------------------------------------
@@ -157,18 +141,15 @@ def run_cluster(
     # Compute clusters
     labels = make_groups(vectors, count)
 
-    # Build tag data per asset
+    # Build tag data per asset (one query)
     asset_tags: dict[int, list[str]] = {}
-    for asset_id in asset_ids:
-        desc = conn.execute(
-            "SELECT tags FROM descriptions WHERE asset_id = ?",
-            (asset_id,),
-        ).fetchone()
-        if desc is not None:
-            import json
-            asset_tags[asset_id] = json.loads(desc[0])
-        else:
-            asset_tags[asset_id] = []
+    if asset_ids:
+        ph = ",".join("?" for _ in asset_ids)
+        for asset_id, tags_blob in conn.execute(
+            f"SELECT asset_id, tags FROM descriptions WHERE asset_id IN ({ph})",
+            asset_ids,
+        ):
+            asset_tags[asset_id] = json.loads(tags_blob)
 
     # Compute cluster members and tag counts
     unique_labels = np.unique(labels)
@@ -195,6 +176,17 @@ def run_cluster(
             "tag_counts": tag_counts,
         }
 
+    # Compute tag counts over all assets (one query)
+    all_tag_counts: dict[str, int] = {}
+    if asset_ids:
+        ph = ",".join("?" for _ in asset_ids)
+        for tags_blob in conn.execute(
+            f"SELECT tags FROM descriptions WHERE asset_id IN ({ph})",
+            asset_ids,
+        ):
+            for tag in json.loads(tags_blob[0]):
+                all_tag_counts[tag] = all_tag_counts.get(tag, 0) + 1
+
     # Compute cluster averages for member ordering
     cluster_avgs: dict[int, np.ndarray] = {}
     for label in unique_labels:
@@ -204,12 +196,13 @@ def run_cluster(
         cluster_avgs[label_int] = np.mean(member_vecs, axis=0)
 
     # Compute distances and sort members
+    id_to_row = {aid: i for i, aid in enumerate(asset_ids)}
     for label in unique_labels:
         info = cluster_info[label]
         member_ids = info["members"]
         distances = []
         for aid in member_ids:
-            vec = vectors[asset_ids.index(aid)]
+            vec = vectors[id_to_row[aid]]
             dist = np.linalg.norm(vec - cluster_avgs[label])
             distances.append((dist, aid))
         distances.sort(key=lambda x: x[0])
@@ -220,8 +213,8 @@ def run_cluster(
         info = cluster_info[label]
         name = name_group(
             info["member_tags"],
-            info["tag_counts"],
-            len(info["members"]),
+            all_tag_counts,
+            len(asset_ids),
         )
         info["name"] = name
 
