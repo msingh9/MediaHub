@@ -1,0 +1,148 @@
+"""Library: database reading for the server."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import sqlite3
+from typing import Any
+
+
+def fts_query(q: str) -> str | None:
+    """Build an FTS5 query, or None when *q* holds no letters or digits."""
+    words = [w for w in q.split() if any(ch.isalnum() for ch in w)]
+    if not words:
+        return None
+    quoted = ['"' + w.replace('"', '""') + '"' for w in words]
+    quoted[-1] += "*"
+    return " ".join(quoted)
+
+
+def _item(row) -> dict[str, Any]:
+    keys = ("id", "kind", "width", "height", "duration_s", "caption")
+    return dict(zip(keys, row))
+
+
+def _groups(conn: sqlite3.Connection, q: str, kind: str) -> list[dict[str, Any]]:
+    """All groups with all their matching items, in display order."""
+    where = ["EXISTS (SELECT 1 FROM files f WHERE f.asset_id = a.id AND f.missing_since IS NULL)"]
+    args: list[Any] = []
+    query = fts_query(q)
+    if query:
+        where.append("a.id IN (SELECT rowid FROM search WHERE search MATCH ?)")
+        args.append(query)
+    if kind:
+        where.append("a.kind = ?")
+        args.append(kind)
+    rows = conn.execute(
+        "SELECT a.id, a.kind, a.width, a.height, a.duration_s, d.caption, "
+        "       coalesce(c.id, 0), coalesce(c.name, 'Not grouped yet') "
+        "FROM assets a "
+        "LEFT JOIN descriptions d ON d.asset_id = a.id "
+        "LEFT JOIN cluster_members m ON m.asset_id = a.id "
+        "LEFT JOIN clusters c ON c.id = m.cluster_id "
+        f"WHERE {' AND '.join(where)} "
+        "ORDER BY c.position IS NULL, c.position, m.position, a.id",
+        args,
+    )
+    groups: list[dict[str, Any]] = []
+    for row in rows:
+        if not groups or groups[-1]["id"] != row[6]:
+            groups.append({"id": row[6], "name": row[7], "count": 0, "items": []})
+        groups[-1]["items"].append(_item(row[:6]))
+        groups[-1]["count"] += 1
+    return groups
+
+
+def list_clusters(conn, q: str, kind: str, per_cluster: int = 12) -> dict[str, Any]:
+    groups = _groups(conn, q, kind)
+    for group in groups:
+        group["items"] = group["items"][:per_cluster]
+    return {"total": sum(g["count"] for g in groups), "clusters": groups}
+
+
+def cluster_items(conn, cluster_id: int, q: str, kind: str, offset: int, limit: int = 100) -> dict[str, Any]:
+    for group in _groups(conn, q, kind):
+        if group["id"] == cluster_id:
+            return {"count": group["count"], "items": group["items"][offset:offset + limit]}
+    return {"count": 0, "items": []}
+
+
+def asset_detail(
+    conn: sqlite3.Connection,
+    asset_id: int,
+) -> dict[str, Any] | None:
+    """Return full detail for one asset, or ``None``."""
+    row = conn.execute("""
+        SELECT a.id, a.kind, a.width, a.height, a.duration_s,
+               a.size_bytes, a.camera, a.video_codec,
+               a.taken_at, a.taken_at_source,
+               d.caption, d.tags, d.visible_text,
+               f.path
+        FROM assets a
+        LEFT JOIN descriptions d ON d.asset_id = a.id
+        JOIN files f ON f.asset_id = a.id AND f.missing_since IS NULL
+        WHERE a.id = ?
+    """, (asset_id,)).fetchone()
+
+    if row is None:
+        return None
+
+    frames = [
+        frame
+        for frame, in conn.execute(
+            "SELECT frame FROM previews WHERE asset_id = ? ORDER BY frame",
+            (asset_id,),
+        ).fetchall()
+    ]
+
+    return {
+        "id": row[0],
+        "kind": row[1],
+        "width": row[2],
+        "height": row[3],
+        "duration_s": row[4],
+        "size_bytes": row[5],
+        "camera": row[6],
+        "video_codec": row[7],
+        "taken_at": row[8],
+        "taken_at_source": row[9],
+        "caption": row[10],
+        "tags": json.loads(row[11]) if row[11] else [],
+        "visible_text": row[12],
+        "path": row[13],
+        "name": pathlib.Path(row[13]).name,
+        "frames": frames,
+    }
+
+
+def preview_path(
+    conn: sqlite3.Connection,
+    data_dir: pathlib.Path,
+    asset_id: int,
+    frame: int,
+) -> str | None:
+    """Return the preview file path, or ``None``."""
+    row = conn.execute(
+        "SELECT path FROM previews WHERE asset_id = ? AND frame = ?",
+        (asset_id, frame),
+    ).fetchone()
+    if row is None:
+        return None
+    return str(data_dir / row[0])
+
+
+def media_path(
+    conn: sqlite3.Connection,
+    asset_id: int,
+) -> str | None:
+    """Return the first non-missing file path that still exists, or ``None``."""
+    rows = conn.execute(
+        "SELECT path FROM files WHERE asset_id = ? AND missing_since IS NULL ORDER BY id",
+        (asset_id,),
+    ).fetchall()
+    for path, in rows:
+        full = pathlib.Path(path)
+        if full.is_file():
+            return str(full)
+    return None

@@ -234,13 +234,13 @@ def run_cluster(
             info = cluster_info[int(label)]
             conn.execute(
                 "INSERT INTO clusters (id, name, position) VALUES (?, ?, ?)",
-                (int(label), info["name"], position),
+                (position + 1, info["name"], position),
             )
             for member_pos, aid in enumerate(info["ordered_ids"]):
                 conn.execute(
                     "INSERT INTO cluster_members (asset_id, cluster_id, position) "
                     "VALUES (?, ?, ?)",
-                    (int(aid), int(label), member_pos),
+                    (int(aid), position + 1, member_pos),
                 )
             position += 1
         conn.commit()
