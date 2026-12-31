@@ -450,9 +450,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {db_path} not found", file=sys.stderr)
             return 1
 
+        from mediahub.assistant import Assistant
         from mediahub.server import make_server
         try:
-            server = make_server(data_dir, port)
+            server = make_server(data_dir, port, Assistant(settings))
         except OSError:
             print(f"Error: port {port} is already in use", file=sys.stderr)
             return 1

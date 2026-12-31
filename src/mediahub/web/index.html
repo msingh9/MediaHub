@@ -7,20 +7,45 @@
 <title>MediaHub</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
+<script src="/graph.js" defer></script>
+<script src="/chat.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
 <header>
   <h1>MediaHub</h1>
   <input id="q" type="search" aria-label="Search" placeholder="Search captions, tags and text" autocomplete="off" spellcheck="false">
-  <div id="kinds" role="group" aria-label="Show">
+  <div id="views" class="choice" role="group" aria-label="View">
+    <button type="button" data-view="">Groups</button>
+    <button type="button" data-view="graph">Graph</button>
+  </div>
+  <div id="kinds" class="choice" role="group" aria-label="Show">
     <button type="button" data-kind="">All</button>
     <button type="button" data-kind="photo">Photos</button>
     <button type="button" data-kind="video">Videos</button>
   </div>
   <p id="total" aria-live="polite"></p>
+  <button type="button" id="unset" hidden>Chosen in the chat ×</button>
+  <button type="button" id="ask" aria-expanded="false" aria-controls="chat">Ask</button>
 </header>
 <main id="groups"></main>
+<div id="graph" hidden>
+  <canvas aria-label="Graph of similar pictures. The Groups view shows the same items as a list."></canvas>
+  <p id="hint" hidden></p>
+  <div id="zoom">
+    <button type="button" id="closer" aria-label="Zoom in">+</button>
+    <button type="button" id="further" aria-label="Zoom out">−</button>
+    <button type="button" id="fit">Fit</button>
+  </div>
+</div>
+<aside id="chat" aria-label="Ask for pictures" hidden>
+  <div class="bar"><h2>Ask</h2><button type="button" id="fresh" class="more">New chat</button><button type="button" id="hide" aria-label="Close chat">×</button></div>
+  <div id="talk" aria-live="polite"></div>
+  <form id="say">
+    <input id="words" aria-label="Your message" placeholder="Describe what you want to see" autocomplete="off" maxlength="2000">
+    <button id="send">Send</button>
+  </form>
+</aside>
 <dialog id="viewer" aria-label="Viewer">
   <div id="stage"></div>
   <aside id="details"></aside>

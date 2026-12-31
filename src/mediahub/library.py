@@ -23,8 +23,8 @@ def _item(row) -> dict[str, Any]:
     return dict(zip(keys, row))
 
 
-def _groups(conn: sqlite3.Connection, q: str, kind: str) -> list[dict[str, Any]]:
-    """All groups with all their matching items, in display order."""
+def _groups(conn: sqlite3.Connection, q: str, kind: str, only: list[int] | None = None) -> list[dict[str, Any]]:
+    """All groups with all their matching items, in display order. *only* limits them to these ids."""
     where = ["EXISTS (SELECT 1 FROM files f WHERE f.asset_id = a.id AND f.missing_since IS NULL)"]
     args: list[Any] = []
     query = fts_query(q)
@@ -34,6 +34,9 @@ def _groups(conn: sqlite3.Connection, q: str, kind: str) -> list[dict[str, Any]]
     if kind:
         where.append("a.kind = ?")
         args.append(kind)
+    if only is not None:
+        where.append("a.id IN (SELECT value FROM json_each(?))")
+        args.append(json.dumps(only))
     rows = conn.execute(
         "SELECT a.id, a.kind, a.width, a.height, a.duration_s, d.caption, "
         "       coalesce(c.id, 0), coalesce(c.name, 'Not grouped yet') "
@@ -54,18 +57,23 @@ def _groups(conn: sqlite3.Connection, q: str, kind: str) -> list[dict[str, Any]]
     return groups
 
 
-def list_clusters(conn, q: str, kind: str, per_cluster: int = 12) -> dict[str, Any]:
-    groups = _groups(conn, q, kind)
+def list_clusters(conn, q: str, kind: str, per_cluster: int = 12, only: list[int] | None = None) -> dict[str, Any]:
+    groups = _groups(conn, q, kind, only)
     for group in groups:
         group["items"] = group["items"][:per_cluster]
     return {"total": sum(g["count"] for g in groups), "clusters": groups}
 
 
-def cluster_items(conn, cluster_id: int, q: str, kind: str, offset: int, limit: int = 100) -> dict[str, Any]:
-    for group in _groups(conn, q, kind):
+def cluster_items(conn, cluster_id: int, q: str, kind: str, offset: int, limit: int = 100,
+                  only: list[int] | None = None) -> dict[str, Any]:
+    for group in _groups(conn, q, kind, only):
         if group["id"] == cluster_id:
             return {"count": group["count"], "items": group["items"][offset:offset + limit]}
     return {"count": 0, "items": []}
+
+
+def matching_ids(conn, q: str, kind: str, only: list[int] | None = None) -> list[int]:
+    return [item["id"] for group in _groups(conn, q, kind, only) for item in group["items"]]
 
 
 def asset_detail(

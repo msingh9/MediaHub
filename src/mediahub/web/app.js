@@ -2,7 +2,7 @@
 
 const FIRST = 12;
 const $ = (id) => document.getElementById(id);
-const state = { q: "", kind: "" };
+const state = { q: "", kind: "", set: "", view: "" };
 let request = new AbortController();
 
 function el(tag, props = {}, ...children) {
@@ -17,11 +17,13 @@ function readAddress() {
   const params = new URLSearchParams(location.search);
   state.q = params.get("q") || "";
   state.kind = ["photo", "video"].includes(params.get("kind")) ? params.get("kind") : "";
+  state.set = params.get("set") || "";
+  state.view = params.get("view") === "graph" ? "graph" : "";
 }
 
 function query(extra = {}) {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries({ q: state.q.trim(), kind: state.kind, ...extra })) {
+  for (const [key, value] of Object.entries({ q: state.q.trim(), kind: state.kind, set: state.set, ...extra })) {
     if (value) params.set(key, value);
   }
   const text = params.toString();
@@ -31,13 +33,13 @@ function query(extra = {}) {
 function change(update, newStep) {
   clearTimeout(typing);
   Object.assign(state, update);
-  history[newStep ? "pushState" : "replaceState"](null, "", "/" + query());
+  history[newStep ? "pushState" : "replaceState"](null, "", "/" + query({ view: state.view }));
   load();
 }
 
 async function getJson(address, signal) {
   const response = await fetch(address, { signal });
-  if (!response.ok) throw new Error("status " + response.status);
+  if (!response.ok) throw Object.assign(new Error("status " + response.status), { status: response.status });
   return response.json();
 }
 
@@ -51,19 +53,31 @@ async function load() {
   for (const button of $("kinds").children) {
     button.setAttribute("aria-pressed", String(button.dataset.kind === state.kind));
   }
+  for (const button of $("views").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
+  }
+  $("unset").hidden = !state.set;
   try {
+    if (state.view === "graph" && await loadGraph(signal)) return;
     const data = await getJson("/api/clusters" + query(), signal);
     if (signal.aborted) return;
-    const count = data.total.toLocaleString();
-    $("total").textContent = state.q.trim() ? `${count} found` : `${count} ${data.total === 1 ? "item" : "items"}`;
+    hideGraph();
+    $("total").textContent = total(data.total);
     if (data.clusters.length) $("groups").replaceChildren(...data.clusters.map((group) => section(group, signal)));
     else if (state.q.trim()) message("Nothing matches.", "Clear search", () => change({ q: "" }, true));
     else message(state.kind ? "Nothing of this kind yet." : "No media yet. Run mediahub ingest first.");
   } catch (error) {
     if (signal.aborted) return;
+    if (error.status === 410) { change({ set: "" }, false); return; }
+    hideGraph();
     $("total").textContent = "";
     message("The MediaHub server does not answer. Is it still running?", "Try again", load);
   }
+}
+
+function total(count) {
+  const number = count.toLocaleString();
+  return state.q.trim() || state.set ? `${number} found` : `${number} ${count === 1 ? "item" : "items"}`;
 }
 
 function message(text, label, action) {
@@ -217,7 +231,7 @@ function details(d) {
   }
   const tags = el("div", { className: "tags" }, ...d.tags.map((tag) => el("button", {
     type: "button", textContent: tag,
-    onclick: () => { $("viewer").close(); change({ q: tag }, true); scrollTo(0, 0); },
+    onclick: () => { $("viewer").close(); change({ q: tag, set: "" }, true); scrollTo(0, 0); },
   })));
   $("details").replaceChildren(el("p", { textContent: d.caption || "No description yet." }), tags, list);
 }
@@ -254,6 +268,10 @@ $("q").addEventListener("input", () => {
 for (const button of $("kinds").children) {
   button.onclick = () => { if (button.dataset.kind !== state.kind) change({ kind: button.dataset.kind }, true); };
 }
+for (const button of $("views").children) {
+  button.onclick = () => { if (button.dataset.view !== state.view) change({ view: button.dataset.view }, true); };
+}
+$("unset").onclick = () => change({ set: "" }, true);
 addEventListener("popstate", () => { $("viewer").close(); readAddress(); load(); });
 
 readAddress();

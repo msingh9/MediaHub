@@ -47,6 +47,19 @@ uv run python -m mediahub.cli serve
 The SQLite database lives in `data/mediahub.db` and preview images are written
 to `data/previews/`. The original media files are never modified.
 
+## Graph view
+
+The Graph view shows your media as a network of linked nodes. Items are connected
+when their embeddings are visually similar, letting you explore clusters without
+keywords. The `build_graph` function in `graph.py` builds these links from the
+768-dim vectors stored in the `embeddings` table.
+
+## Ask panel
+
+The Ask panel lets you search your media library conversationally. It uses the local
+Ollama model to pick keyword and meaning searches, narrow results, and show sets —
+everything runs on this Mac. No data leaves your machine.
+
 ## When Ollama stops answering
 
 If Ollama becomes unavailable the describe stage raises a `RuntimeError` and

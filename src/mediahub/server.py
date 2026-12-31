@@ -1,4 +1,4 @@
-"""Local HTTP server for the media view. It only reads, and only answers this Mac."""
+"""Local HTTP server for the media view. It only reads the library, and only answers this Mac."""
 
 from __future__ import annotations
 
@@ -14,21 +14,27 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from mediahub.library import asset_detail, cluster_items, list_clusters, media_path, preview_path
+from mediahub.assistant import MAX_TEXT, Assistant
+from mediahub.graph import build_graph
+from mediahub.library import asset_detail, cluster_items, list_clusters, matching_ids, media_path, preview_path
+from mediahub.settings import Settings
 
 _WEB = pathlib.Path(__file__).parent / "web"
 _PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/graph.js": ("graph.js", "text/javascript; charset=utf-8"),
+    "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 
 
-def make_server(data_dir: pathlib.Path, port: int) -> ThreadingHTTPServer:
+def make_server(data_dir: pathlib.Path, port: int, assistant: Assistant | None = None) -> ThreadingHTTPServer:
     """A server on 127.0.0.1 only. Port 0 picks a free port."""
     server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     server.daemon_threads = True
     server.data_dir = pathlib.Path(data_dir)
+    server.assistant = assistant or Assistant(Settings())
     return server
 
 
@@ -84,13 +90,66 @@ class _Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def do_POST(self):
+        """Only /api/chat. Answers one JSON event per line while the model works."""
+        self._sent = False
+        self.close_connection = True
+        port = self.server.server_address[1]
+        hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
+        try:
+            origin = self.headers.get("Origin")
+            if self.headers.get("Host") not in hosts or (origin and origin not in [f"http://{h}" for h in hosts]):
+                self._json(403, {"error": "forbidden"})
+                return
+            if self.path != "/api/chat":
+                self._json(404, {"error": "not found"})
+                return
+            size = self.headers.get("Content-Length") or ""
+            if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", size):
+                self._json(400, {"error": "bad request"})
+                return
+            self._chat(self.rfile.read(int(size)))
+        except (ConnectionError, TimeoutError):
+            pass
+        except Exception:
+            traceback.print_exc()
+            if not self._sent:
+                self._json(500, {"error": "something went wrong"})
+            else:
+                self._event({"type": "error", "text": "Something went wrong in MediaHub."})
+
+    def _chat(self, body: bytes) -> None:
+        try:
+            ask = json.loads(body)
+            text, key, q, kind, token = (ask.get(k) or "" for k in ("text", "conversation", "q", "kind", "set"))
+            good = all(isinstance(v, str) for v in (text, key, q, kind, token)) and 0 < len(text.strip()) <= MAX_TEXT
+        except (ValueError, AttributeError):
+            good = False
+        if not good or kind not in ("", "photo", "video"):
+            self._json(400, {"error": "bad request"})
+            return
+        assistant = self.server.assistant
+        with closing(self._open_db()) as conn:
+            current = matching_ids(conn, q, kind, assistant.result(token) if token else None)
+            self._sent = True
+            self.send_response(200)
+            for name, value in (("Content-Type", "application/x-ndjson"), ("Cache-Control", "no-store"),
+                                ("X-Content-Type-Options", "nosniff"), ("Connection", "close")):
+                self.send_header(name, value)
+            self.end_headers()
+            for event in assistant.reply(conn, key, text.strip(), current):
+                self._event(event)
+
+    def _event(self, event: dict[str, Any]) -> None:
+        self.wfile.write(json.dumps(event).encode() + b"\n")
+
     def _route(self, path: str, query: dict[str, str]) -> None:
         if path in _PAGES:
             name, content_type = _PAGES[path]
             self._bytes(200, (_WEB / name).read_bytes(), content_type)
             return
         match = re.fullmatch(
-            r"/(api/clusters|api/assets|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
+            r"/(api/clusters|api/graph|api/assets|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
         if not match:
             self._json(404, {"error": "not found"})
             return
@@ -99,14 +158,22 @@ class _Handler(BaseHTTPRequestHandler):
         if kind not in ("", "photo", "video") or not re.fullmatch(r"[0-9]{1,9}", offset):
             self._json(400, {"error": "bad request"})
             return
+        only = None
+        if query.get("set"):
+            only = self.server.assistant.result(query["set"])
+            if only is None:
+                self._json(410, {"error": "this result is gone"})
+                return
         file = None
         answer = None
         with closing(self._open_db()) as conn:
             if area == "api/clusters" and frame is None:
                 if number is None:
-                    answer = list_clusters(conn, q, kind)
+                    answer = list_clusters(conn, q, kind, only=only)
                 else:
-                    answer = cluster_items(conn, int(number), q, kind, int(offset))
+                    answer = cluster_items(conn, int(number), q, kind, int(offset), only=only)
+            elif area == "api/graph" and number is None:
+                answer = build_graph(conn, self.server.assistant.settings.embed_model, q, kind, only)
             elif area == "api/assets" and number and frame is None:
                 answer = asset_detail(conn, int(number))
             elif area == "preview" and number and frame:

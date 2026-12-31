@@ -222,7 +222,7 @@ def test_post_returns_405(server):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     c.request("POST", "/")
     r = c.getresponse()
-    assert r.status in (405, 501)
+    assert r.status == 404
     c.close()
 
 
@@ -323,3 +323,94 @@ def test_range_outside_416(server):
     assert r.status == 416
     assert r.getheader("Content-Range") == "bytes */100"
     c.close()
+
+
+# ---------------------------------------------------------------------------
+# Item 4: POST /api/chat and graph tests
+# ---------------------------------------------------------------------------
+
+
+def _post(port, body, origin=None):
+    headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+    if origin:
+        headers["Origin"] = origin
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/api/chat", body=body, headers=headers)
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, data
+
+
+def _get(port, path, host=None):
+    host = host or f"127.0.0.1:{port}"
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    c.request("GET", path, headers={"Host": host})
+    r = c.getresponse()
+    body = r.read()
+    c.close()
+    return r.status, body
+
+
+def test_post_chat_streams_answer(server):
+    """POST /api/chat with a fake assistant's ask streams JSON lines ending with an answer."""
+    from mediahub.assistant import Assistant
+    from mediahub.settings import Settings
+
+    def fake_ask(*args, **kwargs):
+        return {"content": "done"}
+
+    srv, port, tmp = server
+    srv.assistant = Assistant(Settings(), fake_ask)
+    status, body = _post(port, json.dumps({"text": "hello"}).encode())
+    assert status == 200
+    lines = body.decode().split("\n")
+    events = [json.loads(l) for l in lines if l.strip()]
+    answers = [e for e in events if e["type"] == "answer"]
+    assert len(answers) >= 1
+
+
+def test_post_chat_foreign_origin_403(server):
+    """A foreign Origin gives 403."""
+    from mediahub.assistant import Assistant
+    from mediahub.settings import Settings
+
+    def fake_ask(*args, **kwargs):
+        return {"content": "done"}
+
+    srv, port, tmp = server
+    srv.assistant = Assistant(Settings(), fake_ask)
+    status, _ = _post(port, json.dumps({"text": "hello"}).encode(), origin="http://evil.com")
+    assert status == 403
+
+
+def test_post_chat_bad_json_400(server):
+    """A body that is not JSON gives 400."""
+    from mediahub.assistant import Assistant
+    from mediahub.settings import Settings
+
+    def fake_ask(*args, **kwargs):
+        return {"content": "done"}
+
+    srv, port, tmp = server
+    srv.assistant = Assistant(Settings(), fake_ask)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    c.request("POST", "/api/chat", body=b"not json",
+              headers={"Content-Type": "text/plain", "Content-Length": "8"})
+    r = c.getresponse()
+    assert r.status == 400
+    c.close()
+
+
+def test_clusters_unknown_set_410(server):
+    """/api/clusters?set=unknown gives 410."""
+    srv, port, tmp = server
+    status, _ = _get(port, "/api/clusters?set=unknown")
+    assert status == 410
+
+
+def test_graph_gives_200(server):
+    """/api/graph gives 200."""
+    srv, port, tmp = server
+    status, _ = _get(port, "/api/graph?q=&kind=")
+    assert status == 200
