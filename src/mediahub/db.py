@@ -6,7 +6,7 @@ import pathlib
 import sqlite3
 from contextlib import contextmanager
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """\
 CREATE TABLE IF NOT EXISTS assets (
@@ -85,6 +85,19 @@ CREATE TABLE IF NOT EXISTS stage_status (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (asset_id, stage)
 );
+
+CREATE TABLE IF NOT EXISTS clusters (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL             -- 0 is shown first
+);
+
+CREATE TABLE IF NOT EXISTS cluster_members (
+    asset_id INTEGER PRIMARY KEY REFERENCES assets(id),
+    cluster_id INTEGER NOT NULL REFERENCES clusters(id),
+    position INTEGER NOT NULL             -- 0 is closest to the average
+);
+CREATE INDEX IF NOT EXISTS cluster_members_cluster ON cluster_members(cluster_id, position);
 """
 
 
@@ -105,10 +118,19 @@ def connection(db_path: pathlib.Path):
 
 
 def init_db(db_path: pathlib.Path) -> None:
-    """Create the schema if it does not exist."""
-    with connection(db_path) as conn:
-        conn.executescript(_SCHEMA)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    """Create the schema if it does not exist; migrate from phase 1."""
+    conn = sqlite3.connect(str(db_path))
+    try:
+        existing = conn.execute("PRAGMA user_version").fetchone()[0]
+        if existing == 1:
+            conn.executescript(_SCHEMA)
+            conn.execute("PRAGMA user_version = 2")
+        else:
+            conn.executescript(_SCHEMA)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.commit()
+    finally:
+        conn.close()
 
 
 __all__ = ["SCHEMA_VERSION", "connection", "init_db"]

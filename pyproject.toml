@@ -7,6 +7,7 @@ dependencies = [
     "numpy>=2.6.0",
     "pillow",
     "pillow-heif",
+    "scikit-learn",
     "sentence-transformers>=6.3.0",
 ]
 

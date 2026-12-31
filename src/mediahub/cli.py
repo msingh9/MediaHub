@@ -12,6 +12,7 @@ from mediahub.settings import load
 from mediahub.prepare import run_prepare
 from mediahub.embed import run_embed, GemmaEmbedder
 from mediahub.describe import run_describe, OllamaUnavailable
+from mediahub.cluster import run_cluster
 from mediahub.db import connection
 
 
@@ -46,6 +47,11 @@ def main(argv: list[str] | None = None) -> int:
     # similar
     similar_parser = subparsers.add_parser("similar", help="Find similar by embedding")
     similar_parser.add_argument("words", help="Words to match")
+
+    # cluster
+    cluster_parser = subparsers.add_parser("cluster", help="Cluster similar media")
+    cluster_parser.add_argument("--count", type=int, default=None,
+                                help="Override number of groups")
 
     args = parser.parse_args(argv)
 
@@ -129,6 +135,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             except KeyboardInterrupt:
                 print("\nDescribe interrupted.", file=sys.stderr)
+                return 1
+
+            # Run clustering
+            print("\nClustering...")
+            try:
+                with connection(db_path) as conn:
+                    n = run_cluster(conn, settings.embed_model)
+                print(f"Clusters: {n} groups")
+            except KeyboardInterrupt:
+                print("\nClustering interrupted.", file=sys.stderr)
                 return 1
 
         return 0
@@ -381,6 +397,33 @@ def main(argv: list[str] | None = None) -> int:
             results = most_similar(conn, settings.embed_model, query_vector)
         for path, score in results:
             print(f"{score:.4f}  {path}")
+        return 0
+
+    elif args.command == "cluster":
+        root = pathlib.Path.cwd()
+        try:
+            settings = load(root)
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        data_dir = root / settings.data_dir
+        data_dir.mkdir(parents=True, exist_ok=True)
+        db_path = data_dir / "mediahub.db"
+
+        init_db(db_path)
+
+        with connection(db_path) as conn:
+            n = run_cluster(conn, settings.embed_model, count=args.count)
+
+        with connection(db_path) as conn:
+            for row in conn.execute(
+                "SELECT id, name, COUNT(cm.asset_id) FROM clusters c "
+                "JOIN cluster_members cm ON cm.cluster_id = c.id "
+                "GROUP BY c.id ORDER BY c.position"
+            ):
+                cid, name, count = row
+                print(f"Group {cid} ({name}): {count} assets")
+
         return 0
 
     else:

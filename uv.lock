@@ -482,6 +482,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pillow" },
     { name = "pillow-heif" },
+    { name = "scikit-learn" },
     { name = "sentence-transformers" },
 ]
 
@@ -495,6 +496,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.6.0" },
     { name = "pillow" },
     { name = "pillow-heif" },
+    { name = "scikit-learn" },
     { name = "sentence-transformers", specifier = ">=6.3.0" },
 ]
 
