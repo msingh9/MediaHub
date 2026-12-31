@@ -1,0 +1,27 @@
+[project]
+name = "mediahub"
+version = "0.1.0"
+description = "Find and ingest media: build a SQLite database of photos and videos"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.6.0",
+    "pillow",
+    "pillow-heif",
+    "sentence-transformers>=6.3.0",
+]
+
+[project.scripts]
+mediahub = "mediahub.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

@@ -1,0 +1,6 @@
+data_dir = "./data"
+embed_model = "google/embeddinggemma-2"
+describe_model = "qwen3.6:35b-a3b-coding"
+ollama_url = "http://localhost:11434"
+preview_max_edge = 1024
+max_video_frames = 8

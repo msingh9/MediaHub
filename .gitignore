@@ -1,0 +1,26 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# MediaHub data
+data/
+
+# Local media samples
+sample-media/
+
+# macOS
+.DS_Store
+
+# stray sqlite3 file from early test draft
+<sqlite3.Connection*
+
+# Stray files
+.DS_Store
+<sqlite3.Connection*
