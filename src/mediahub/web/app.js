@@ -1,338 +1,260 @@
-/* ---- state ---- */
-var state = { q: "", kind: "" };
+"use strict";
 
-function readState() {
-  var params = new URLSearchParams(window.location.search);
+const FIRST = 12;
+const $ = (id) => document.getElementById(id);
+const state = { q: "", kind: "" };
+let request = new AbortController();
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+/* ---- address and controls ---- */
+
+function readAddress() {
+  const params = new URLSearchParams(location.search);
   state.q = params.get("q") || "";
-  state.kind = params.get("kind") || "";
+  state.kind = ["photo", "video"].includes(params.get("kind")) ? params.get("kind") : "";
 }
 
-function writeState() {
-  var params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  if (state.kind) params.set("kind", state.kind);
-  var path = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
-  window.history.replaceState(null, "", path);
-}
-
-/* ---- abort controller for load ---- */
-var abort = null;
-
-/* ---- load ---- */
-function load() {
-  writeState();
-  if (abort) abort.abort();
-  abort = new AbortController();
-  var params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  if (state.kind) params.set("kind", state.kind);
-  var url = "/api/clusters?" + params.toString();
-  fetch(url, { signal: abort.signal })
-    .then(function (r) { return r.json(); })
-    .then(render)
-    .catch(function (err) {
-      if (err.name !== "AbortError") renderError("Server did not answer.");
-    });
-}
-
-/* ---- tile ---- */
-function tile(item) {
-  var btn = document.createElement("button");
-  btn.className = "tile";
-  btn.setAttribute("aria-label", item.caption || "");
-
-  var img = document.createElement("img");
-  img.loading = "lazy";
-  img.decoding = "async";
-  img.src = "/preview/" + item.id + "/0";
-  img.alt = item.caption || "";
-  if (!item.width || !item.height) {
-    img.style.aspectRatio = "1";
+function query(extra = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({ q: state.q.trim(), kind: state.kind, ...extra })) {
+    if (value) params.set(key, value);
   }
-  btn.appendChild(img);
+  const text = params.toString();
+  return text ? "?" + text : "";
+}
 
+function change(update, newStep) {
+  clearTimeout(typing);
+  Object.assign(state, update);
+  history[newStep ? "pushState" : "replaceState"](null, "", "/" + query());
+  load();
+}
+
+async function getJson(address, signal) {
+  const response = await fetch(address, { signal });
+  if (!response.ok) throw new Error("status " + response.status);
+  return response.json();
+}
+
+/* ---- groups ---- */
+
+async function load() {
+  request.abort();
+  request = new AbortController();
+  const { signal } = request;
+  if ($("q").value.trim() !== state.q.trim()) $("q").value = state.q;
+  for (const button of $("kinds").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.kind === state.kind));
+  }
+  try {
+    const data = await getJson("/api/clusters" + query(), signal);
+    if (signal.aborted) return;
+    const count = data.total.toLocaleString();
+    $("total").textContent = state.q.trim() ? `${count} found` : `${count} ${data.total === 1 ? "item" : "items"}`;
+    if (data.clusters.length) $("groups").replaceChildren(...data.clusters.map((group) => section(group, signal)));
+    else if (state.q.trim()) message("Nothing matches.", "Clear search", () => change({ q: "" }, true));
+    else message(state.kind ? "Nothing of this kind yet." : "No media yet. Run mediahub ingest first.");
+  } catch (error) {
+    if (signal.aborted) return;
+    $("total").textContent = "";
+    message("The MediaHub server does not answer. Is it still running?", "Try again", load);
+  }
+}
+
+function message(text, label, action) {
+  const box = el("div", { className: "message" }, el("p", { textContent: text }));
+  if (label) box.append(el("button", { type: "button", textContent: label, onclick: action }));
+  $("groups").replaceChildren(box);
+}
+
+function length(seconds) {
+  const s = Math.round(seconds);
+  const pad = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}
+
+function tile(group, index) {
+  const item = group.items[index];
+  const ratio = item.width && item.height ? item.width / item.height : 1;
+  const button = el("button", { type: "button", className: "tile", onclick: () => openViewer(group, index) });
+  button.style.setProperty("--ratio", Math.min(Math.max(ratio, 0.5), 2.4).toFixed(3));
+  const alt = item.caption || (item.kind === "video" ? "Video" : "Photo");
+  button.append(el("img", { loading: "lazy", decoding: "async", alt, src: `/preview/${item.id}/0` }));
   if (item.kind === "video" && item.duration_s != null) {
-    var mins = Math.floor(item.duration_s / 60);
-    var secs = Math.floor(item.duration_s % 60);
-    var label = mins + ":" + (secs < 10 ? "0" : "") + secs;
-    var badge = document.createElement("span");
-    badge.style.cssText = "position:absolute;bottom:4px;right:4px;background:rgba(0,0,0,.7);color:#fff;padding:2px 5px;border-radius:3px;font-size:11px;";
-    badge.textContent = label;
-    btn.style.position = "relative";
-    btn.appendChild(badge);
+    button.append(el("span", { className: "length", textContent: length(item.duration_s) }));
   }
-
-  btn.addEventListener("click", function () { openViewer(item); });
-  return btn;
+  return button;
 }
 
-/* ---- group ---- */
-function group(cluster) {
-  var div = document.createElement("div");
-  div.className = "group";
-  div.dataset.clusterId = cluster.id;
+/* Fetches the group's next items once, however many callers ask. */
+function fetchMore(group) {
+  if (group.items.length >= group.count) return Promise.resolve(false);
+  group.pending ||= getJson(`/api/clusters/${group.id}` + query({ offset: group.items.length }), group.signal)
+    .then((data) => { group.items.push(...data.items); return data.items.length > 0; })
+    .finally(() => { group.pending = null; });
+  return group.pending;
+}
 
-  var h3 = document.createElement("h3");
-  h3.textContent = cluster.name + " (" + cluster.count + ")";
-  div.appendChild(h3);
+function section(group, signal) {
+  group.signal = signal;
+  const tiles = el("div", { className: "tiles" });
+  const bar = el("div", { className: "bar" },
+    el("h2", { textContent: group.name }),
+    el("span", { className: "count", textContent: group.count.toLocaleString() }));
+  const node = el("section", {}, bar, tiles);
+  const draw = (upTo) => {
+    while (tiles.children.length > upTo) tiles.lastChild.remove();
+    for (let i = tiles.children.length; i < upTo; i++) tiles.append(tile(group, i));
+  };
+  draw(Math.min(FIRST, group.items.length));
+  if (group.count <= FIRST) return node;
 
-  var tiles = document.createElement("div");
-  tiles.className = "group-tiles";
-  div.appendChild(tiles);
+  const end = el("div");
+  const watcher = new IntersectionObserver(async (entries) => {
+    if (!entries.at(-1).isIntersecting) return;
+    watcher.unobserve(end);
+    try {
+      if (tiles.children.length >= group.items.length) await fetchMore(group);
+    } catch (error) {
+      if (!signal.aborted) more.textContent = "Loading failed. Show less";
+      return;
+    }
+    if (signal.aborted || !tiles.classList.contains("open")) return;
+    draw(group.items.length);
+    if (group.items.length < group.count) watcher.observe(end);
+  }, { rootMargin: "800px" });
+  signal.addEventListener("abort", () => watcher.disconnect());
 
-  var loaded = 0;
-  var allLoaded = cluster.count <= 12;
-
-  function showMore() {
-    if (allLoaded) return;
-    var offset = tiles.querySelectorAll(".tile").length;
-    var params = new URLSearchParams();
-    if (state.q) params.set("q", state.q);
-    if (state.kind) params.set("kind", state.kind);
-    params.set("offset", offset);
-    fetch("/api/clusters/" + cluster.id + "?" + params.toString())
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        data.items.forEach(function (item) { tiles.appendChild(tile(item)); });
-        loaded += data.items.length;
-        if (loaded >= cluster.count) {
-          allLoaded = true;
-          var btn = div.querySelector(".show-all");
-          if (btn) btn.textContent = "Show less";
-        }
-      });
-  }
-
-  cluster.items.forEach(function (item) {
-    tiles.appendChild(tile(item));
-    loaded++;
-  });
-
-  if (cluster.count > 12) {
-    var showBtn = document.createElement("button");
-    showBtn.className = "show-all";
-    showBtn.textContent = "Show all " + cluster.count;
-    showBtn.addEventListener("click", showMore);
-    div.appendChild(showBtn);
-
-    var sentinel = document.createElement("div");
-    sentinel.style.height = "1px";
-    var observer = new IntersectionObserver(function (entries) {
-      if (entries[0].isIntersecting) { showMore(); observer.disconnect(); }
-    });
-    observer.observe(sentinel);
-    div.appendChild(sentinel);
-  }
-
-  return div;
+  const more = el("button", { type: "button", className: "more" });
+  const setOpen = (open) => {
+    tiles.classList.toggle("open", open);
+    more.textContent = open ? "Show less" : `Show all ${group.count.toLocaleString()}`;
+    more.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-label", `${more.textContent} in ${group.name}`);
+    if (open) watcher.observe(end);
+    else { watcher.unobserve(end); draw(FIRST); }
+  };
+  more.onclick = () => {
+    const open = !tiles.classList.contains("open");
+    setOpen(open);
+    if (!open && node.getBoundingClientRect().top < 0) node.scrollIntoView();
+  };
+  setOpen(false);
+  bar.append(more);
+  node.append(end);
+  return node;
 }
 
 /* ---- viewer ---- */
-var viewer = null;
-var currentViewerItem = null;
-var currentClusterItems = [];
-var currentViewerIndex = -1;
 
-function openViewer(item) {
-  viewer = document.getElementById("viewer");
-  var mediaDiv = document.getElementById("viewer-media");
-  var detailsDiv = document.getElementById("viewer-details");
-  mediaDiv.innerHTML = "";
-  detailsDiv.innerHTML = "";
+let shown = null; // { group, index }
 
-  var groupEl = document.querySelector('.group[data-cluster-id="' + (item.clusterId || "") + '"]');
-  if (!groupEl) {
-    var allGroups = document.querySelectorAll(".group");
-    for (var g = 0; g < allGroups.length; g++) {
-      var tiles = allGroups[g].querySelectorAll(".tile");
-      for (var t = 0; t < tiles.length; t++) {
-        var img = tiles[t].querySelector("img");
-        if (img && img.src.indexOf("/preview/") !== -1) {
-          var parts = img.src.split("/preview/")[1].split("/")[0];
-          if (parts == item.id) {
-            groupEl = allGroups[g];
-            break;
-          }
-        }
-      }
-      if (groupEl) break;
-    }
-  }
-
-  var params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  if (state.kind) params.set("kind", state.kind);
-
-  fetch("/api/assets/" + item.id + "?" + params.toString())
-    .then(function (r) { return r.json(); })
-    .then(function (detail) {
-      if (detail.kind === "video") {
-        var video = document.createElement("video");
-        video.controls = true;
-        video.preload = "metadata";
-        video.src = "/media/" + item.id;
-        video.addEventListener("error", function () {
-          mediaDiv.innerHTML = "";
-          if (detail.frames && detail.frames.length > 0) {
-            detail.frames.forEach(function (frame) {
-              var img = document.createElement("img");
-              img.src = "/preview/" + item.id + "/" + frame;
-              img.style.maxWidth = "100%";
-              img.style.maxHeight = "80vh";
-              mediaDiv.appendChild(img);
-            });
-          } else {
-            var p = document.createElement("p");
-            p.textContent = "This browser can't play this video.";
-            mediaDiv.appendChild(p);
-          }
-        });
-        mediaDiv.appendChild(video);
-      } else {
-        var img = document.createElement("img");
-        img.src = "/preview/" + item.id + "/0";
-        mediaDiv.appendChild(img);
-      }
-
-      var p;
-      if (detail.caption) { p = document.createElement("p"); p.textContent = "Caption: " + detail.caption; detailsDiv.appendChild(p); }
-      if (detail.tags && detail.tags.length) {
-        p = document.createElement("p");
-        p.textContent = "Tags: ";
-        detailsDiv.appendChild(p);
-        detail.tags.forEach(function (tag) {
-          var btn = document.createElement("button");
-          btn.className = "tag";
-          btn.textContent = tag;
-          btn.addEventListener("click", function () { state.q = tag; load(); });
-          p.appendChild(btn);
-        });
-      }
-      if (detail.visible_text) { p = document.createElement("p"); p.textContent = "Text: " + detail.visible_text; detailsDiv.appendChild(p); }
-      if (detail.taken_at) { p = document.createElement("p"); p.textContent = "Taken: " + detail.taken_at; detailsDiv.appendChild(p); }
-      if (detail.size_bytes) { p = document.createElement("p"); p.textContent = "Size: " + detail.size_bytes + " bytes"; detailsDiv.appendChild(p); }
-      if (detail.camera) { p = document.createElement("p"); p.textContent = "Camera: " + detail.camera; detailsDiv.appendChild(p); }
-      if (detail.path) { p = document.createElement("p"); p.textContent = "Path: " + detail.path; detailsDiv.appendChild(p); }
-    })
-    .catch(function () {
-      mediaDiv.innerHTML = "";
-      var p = document.createElement("p");
-      p.textContent = "Could not load details.";
-      detailsDiv.appendChild(p);
-    });
-
-  viewer.showModal();
+function openViewer(group, index) {
+  show(group, index);
+  $("viewer").showModal();
 }
 
-function closeViewer() {
-  var video = viewer.querySelector("video");
-  if (video) video.pause();
-  viewer.close();
+function clearStage() {
+  const video = $("stage").querySelector("video");
+  if (video) { video.onerror = video.onloadedmetadata = null; video.pause(); video.removeAttribute("src"); video.load(); }
+  $("stage").replaceChildren();
 }
 
-document.getElementById("viewer-close").addEventListener("click", closeViewer);
-document.getElementById("viewer").addEventListener("click", function (e) {
-  if (e.target === this) closeViewer();
-});
-document.getElementById("viewer-prev").addEventListener("click", function () {
-  var params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  if (state.kind) params.set("kind", state.kind);
-  if (currentViewerItem) {
-    var prevId = currentViewerItem.id;
-    var params = new URLSearchParams();
-    if (state.q) params.set("q", state.q);
-    if (state.kind) params.set("kind", state.kind);
-    fetch("/api/clusters/" + prevId + "?" + params.toString())
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        var items = data.items;
-        var idx = items.findIndex(function (i) { return i.id === prevId; });
-        if (idx > 0) openViewer(items[idx - 1]);
-      });
+async function show(group, index) {
+  const here = (shown = { group, index });
+  const item = group.items[index];
+  clearStage();
+  $("details").replaceChildren();
+  $("prev").disabled = index === 0;
+  $("next").disabled = index >= group.count - 1;
+  if (item.kind === "photo") {
+    $("stage").append(el("img", { src: `/preview/${item.id}/0`, alt: item.caption || "Photo" }));
+  } else {
+    const video = el("video", { controls: true, preload: "metadata", src: `/media/${item.id}` });
+    video.onerror = () => showFrames(here, item);
+    video.onloadedmetadata = () => { if (!video.videoWidth) showFrames(here, item); };
+    $("stage").append(video);
   }
-});
-document.getElementById("viewer-next").addEventListener("click", function () {
-  if (currentViewerItem) {
-    var params = new URLSearchParams();
-    if (state.q) params.set("q", state.q);
-    if (state.kind) params.set("kind", state.kind);
-    fetch("/api/clusters/" + currentViewerItem.id + "?" + params.toString())
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        var items = data.items;
-        var idx = items.findIndex(function (i) { return i.id === currentViewerItem.id; });
-        if (idx < items.length - 1) openViewer(items[idx + 1]);
-      });
+  try {
+    const detail = await getJson(`/api/assets/${item.id}`);
+    if (shown === here) details(detail);
+  } catch (error) {
+    if (shown === here) $("details").replaceChildren(el("p", { textContent: "The details could not be loaded." }));
   }
-});
-
-document.addEventListener("keydown", function (e) {
-  if (e.key === "Escape" && viewer && viewer.open) closeViewer();
-});
-
-/* ---- render ---- */
-function render(data) {
-  var main = document.getElementById("groups");
-  main.innerHTML = "";
-
-  var totalEl = document.getElementById("total");
-  totalEl.textContent = data.total + " result" + (data.total !== 1 ? "s" : "");
-
-  if (!data.clusters || data.clusters.length === 0) {
-    if (state.q) {
-      var msg = document.createElement("p");
-      msg.className = "message";
-      msg.textContent = "Nothing matches.";
-      var btn = document.createElement("button");
-      btn.textContent = "Clear search";
-      btn.addEventListener("click", function () { state.q = ""; load(); });
-      msg.appendChild(btn);
-      main.appendChild(msg);
-    } else {
-      var msg = document.createElement("p");
-      msg.className = "message";
-      msg.textContent = "No media yet.";
-      main.appendChild(msg);
-    }
-    return;
-  }
-
-  data.clusters.forEach(function (cluster) {
-    main.appendChild(group(cluster));
-  });
 }
 
-function renderError(msg) {
-  var main = document.getElementById("groups");
-  main.innerHTML = "";
-  var p = document.createElement("p");
-  p.className = "message";
-  p.textContent = msg;
-  main.appendChild(p);
+async function showFrames(here, item) {
+  if (shown !== here) return;
+  clearStage();
+  const box = el("div", { className: "frames" }, el("p", { textContent: "This browser can't play this video. These are frames from it." }));
+  $("stage").append(box);
+  try {
+    const { frames } = await getJson(`/api/assets/${item.id}`);
+    box.append(...frames.map((frame) => el("img", { src: `/preview/${item.id}/${frame}`, alt: "" })));
+  } catch (error) { /* the text above is enough */ }
 }
 
-/* ---- search ---- */
-var debounce = null;
-document.getElementById("q").addEventListener("input", function () {
-  clearTimeout(debounce);
-  var el = this;
-  debounce = setTimeout(function () { state.q = el.value; load(); }, 200);
+function details(d) {
+  const size = d.size_bytes < 1e6 ? `${Math.ceil(d.size_bytes / 1e3)} KB` : `${(d.size_bytes / 1e6).toFixed(1)} MB`;
+  const taken = new Date(d.taken_at || NaN);
+  const rows = [
+    [d.taken_at_source === "mtime" ? "File date" : "Taken", isNaN(taken) ? "" : taken.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })],
+    ["Text in the picture", d.visible_text],
+    ["Size", (d.width && d.height ? `${d.width} × ${d.height}, ` : "") + size],
+    ["Length", d.duration_s == null ? "" : length(d.duration_s)],
+    ["Camera", d.camera],
+    ["File", d.path],
+  ];
+  const list = el("dl");
+  for (const [name, value] of rows) {
+    if (value) list.append(el("dt", { textContent: name }), el("dd", { textContent: value }));
+  }
+  const tags = el("div", { className: "tags" }, ...d.tags.map((tag) => el("button", {
+    type: "button", textContent: tag,
+    onclick: () => { $("viewer").close(); change({ q: tag }, true); scrollTo(0, 0); },
+  })));
+  $("details").replaceChildren(el("p", { textContent: d.caption || "No description yet." }), tags, list);
+}
+
+async function move(step) {
+  if (!shown) return;
+  const here = shown, index = here.index + step;
+  if (index < 0 || index >= here.group.count) return;
+  try {
+    if (index >= here.group.items.length) await fetchMore(here.group);
+  } catch (error) { return; }
+  if (shown === here && index < here.group.items.length) show(here.group, index);
+}
+
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(1);
+$("close").onclick = () => $("viewer").close();
+$("viewer").addEventListener("close", () => { shown = null; clearStage(); });
+$("viewer").addEventListener("keydown", (event) => {
+  if (event.target.tagName === "VIDEO" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key === "ArrowLeft") move(-1);
+  else if (event.key === "ArrowRight") move(1);
+  else return;
+  event.preventDefault();
 });
 
-/* ---- kind buttons ---- */
-document.querySelectorAll("#kind-buttons button").forEach(function (btn) {
-  btn.addEventListener("click", function () {
-    document.querySelectorAll("#kind-buttons button").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
-    btn.setAttribute("aria-pressed", "true");
-    state.kind = btn.dataset.kind;
-    load();
-  });
+/* ---- start ---- */
+
+let typing = 0;
+$("q").addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(() => change({ q: $("q").value }, false), 200);
 });
+for (const button of $("kinds").children) {
+  button.onclick = () => { if (button.dataset.kind !== state.kind) change({ kind: button.dataset.kind }, true); };
+}
+addEventListener("popstate", () => { $("viewer").close(); readAddress(); load(); });
 
-/* ---- popstate ---- */
-window.addEventListener("popstate", function () { readState(); load(); });
-
-/* ---- init ---- */
-readState();
+readAddress();
 load();

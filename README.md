@@ -34,6 +34,12 @@ uv run python -m mediahub.cli search "sunset beach"
 
 # Find visually similar images
 uv run python -m mediahub.cli similar "mountain lake"
+
+# Cluster similar media into groups
+uv run python -m mediahub.cli cluster
+
+# Start the local HTTP media viewer at http://127.0.0.1:8765 (only reachable from this Mac; stop with Ctrl+C)
+uv run python -m mediahub.cli serve
 ```
 
 ## Where data is stored
