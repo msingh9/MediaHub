@@ -53,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
     cluster_parser.add_argument("--count", type=int, default=None,
                                 help="Override number of groups")
 
+    # serve
+    serve_parser = subparsers.add_parser("serve", help="Start local HTTP server")
+    serve_parser.add_argument("--port", type=int, default=8765,
+                              help="Port to listen on (default: 8765)")
+
     args = parser.parse_args(argv)
 
     if args.command == "ingest":
@@ -424,6 +429,40 @@ def main(argv: list[str] | None = None) -> int:
                 cid, name, count = row
                 print(f"Group {cid} ({name}): {count} assets")
 
+        return 0
+
+    elif args.command == "serve":
+        try:
+            port = args.port
+        except (TypeError, ValueError):
+            print("Error: bad port number", file=sys.stderr)
+            return 1
+        root = pathlib.Path.cwd()
+        try:
+            settings = load(root)
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        data_dir = root / settings.data_dir
+        data_dir.mkdir(parents=True, exist_ok=True)
+        db_path = data_dir / "mediahub.db"
+        if not db_path.is_file():
+            print(f"Error: {db_path} not found", file=sys.stderr)
+            return 1
+
+        from mediahub.server import make_server
+        try:
+            server = make_server(data_dir, port)
+        except OSError:
+            print(f"Error: port {port} is already in use", file=sys.stderr)
+            return 1
+        print(f"Open http://127.0.0.1:{port} in your browser. Press Ctrl+C to stop.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
         return 0
 
     else:
