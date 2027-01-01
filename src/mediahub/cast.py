@@ -264,7 +264,18 @@ class Slides:
 
     def __init__(self, ids: list[int], fetch: Callable[[int], dict[str, Any]], seconds: float = 10) -> None:
         self._ids, self._left, self.fetch, self.seconds = list(ids), [], fetch, seconds
-        self.count, self.paused, self.skip = len(self._ids), False, False
+        self.paused = self.skip = False
+
+    @property
+    def count(self) -> int:
+        return len(self._ids)
+
+    def holds(self, asset_id: int) -> bool:
+        return asset_id in self._ids
+
+    def drop(self, ids: list[int]) -> None:
+        gone = set(ids)
+        self._ids, self._left = [i for i in self._ids if i not in gone], [i for i in self._left if i not in gone]
 
     def draw(self) -> int:
         if not self._left:
@@ -385,9 +396,18 @@ class Caster:
             self._slides, self._item = slides, None
         threading.Thread(target=self._play, args=(device_id, slides), daemon=True).start()
 
+    def leave_out(self, ids: list[int]) -> None:
+        """Take items out of the running random photos, also the one on the TV now."""
+        with self._lock:
+            if self._slides:
+                self._slides.drop(ids)
+
     def _play(self, device_id: str, slides: Slides) -> None:
         unreadable, begun = 0, False
         while self._slides is slides:
+            if not slides.count:
+                self._end(quit_app=True)  # all of them were made private
+                return
             try:
                 item = slides.fetch(slides.draw())
                 make_file(item, self._folder, lambda share: None, lambda: self._slides is slides)
@@ -404,6 +424,8 @@ class Caster:
             with self._lock:
                 if self._slides is not slides:
                     return
+                if not slides.holds(item["id"]):
+                    continue  # made private while it was read
                 self._turn += 1
                 turn, self._item = self._turn, item
             self._show(turn, device_id, item, None)
@@ -425,7 +447,8 @@ class Caster:
                     self._end()  # the TV is used for something else now: never take it back
                 return False
             if seen and tv.fetched:
-                if slides.skip or (not slides.paused and shown >= slides.seconds):
+                item = self._item
+                if slides.skip or (item and not slides.holds(item["id"])) or (not slides.paused and shown >= slides.seconds):
                     return True
             elif time.monotonic() - began > 30:
                 self._fail(slides, NOT_REACHED)

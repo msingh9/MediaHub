@@ -12,7 +12,7 @@ from contextlib import closing
 from http.server import ThreadingHTTPServer
 from typing import Any
 
-from mediahub import faces, folders, people
+from mediahub import faces, folders, people, private
 from mediahub.assistant import MAX_TEXT, Assistant
 from mediahub.db import connection
 from mediahub.graph import build_graph
@@ -165,6 +165,8 @@ class _Handler(Sender):
                     folders.remove(conn, str(ask.get("path")))
                 elif what == "cast":
                     item = cast_item(conn, ask.get("item"))
+                elif what == "private":
+                    leave_out = self._private(conn, ask)
                 elif what == "shuffle":
                     slides = self._slides(conn, ask)
                 elif what not in ("cast_control", "release_tv", "choose_folder", "find_faces", "stop"):
@@ -173,6 +175,8 @@ class _Handler(Sender):
                 counts = progress(conn)
             if what == "cast":
                 self.server.caster.cast(ask.get("device"), item, ask.get("at"))
+            elif what == "private":
+                self.server.caster.leave_out(leave_out)
             elif what == "shuffle":
                 self.server.caster.shuffle(ask.get("device"), slides)
             elif what == "cast_control":
@@ -194,15 +198,44 @@ class _Handler(Sender):
             return
         self._json(200, answer)
 
-    def _slides(self, conn: sqlite3.Connection, ask: dict[str, Any]) -> Slides:
-        """The photos the page shows now: all, or those of a search, a chat result or a person."""
-        q, token, who = (ask.get(key) or "" for key in ("q", "set", "person"))
-        if not all(isinstance(v, str) for v in (q, token, who)) or not re.fullmatch(r"[0-9]{0,15}", who):
+    def _seen(self, conn: sqlite3.Connection, ask: dict[str, Any]) -> tuple[str, list[int] | None]:
+        """The search words, and the ids that a chat result or a person leaves (None: no limit), from a request of the page."""
+        q, token, who = ask.get("q") or "", ask.get("set") or "", ask.get("person")
+        if not isinstance(q, str) or not isinstance(token, str):
             raise people.Problem("That did not work.")
         chosen = self.server.assistant.result(token) if token else None
         if token and chosen is None:
             raise people.Problem("The result of that chat is gone. Ask again, or clear it.")
-        ids = matching_ids(conn, q, "photo", _both(chosen, people.items_of(conn, int(who)) if who else None))
+        return q, _both(chosen, people.items_of(conn, who) if who else None)
+
+    def _private(self, conn: sqlite3.Connection, ask: dict[str, Any]) -> list[int]:
+        """Mark an item or a group as the page shows it, or undo that. An entry of the list can be undone too."""
+        item, group, entry, kind, on = ask.get("item"), ask.get("group"), ask.get("entry"), ask.get("kind") or "", ask.get("on") is True
+        name = None
+        if type(item) is int:
+            ids = [item]
+        elif type(entry) is int and not on:
+            ids = private.of_entry(conn, entry)
+        elif type(group) is int and kind in ("", "photo", "video"):
+            q, only = self._seen(conn, ask)
+            ids = [i["id"] for i in cluster_items(conn, group, q, kind, 0, 10**9, only)["items"]]
+            name = (conn.execute("SELECT name FROM clusters WHERE id = ?", (group,)).fetchone() or ["Not grouped yet"])[0]
+        else:
+            raise people.Problem("That did not work.")
+        if on:
+            private.mark(conn, ids, name)
+            return ids
+        private.unmark(conn, ids)
+        return []
+
+    def _slides(self, conn: sqlite3.Connection, ask: dict[str, Any]) -> Slides:
+        """The photos the page shows now, without the private ones."""
+        q, only = self._seen(conn, ask)
+        kept_back = private.all_ids(conn)
+        found = matching_ids(conn, q, "photo", only)
+        ids = [i for i in found if i not in kept_back]
+        if found and not ids:
+            raise people.Problem("All photos here are private.")
         open_db = self._open_db
 
         def fetch(asset_id: int) -> dict[str, Any]:
@@ -219,7 +252,7 @@ class _Handler(Sender):
             self._bytes(200, (_WEB / name).read_bytes(), content_type)
             return
         match = re.fullmatch(
-            r"/(api/clusters|api/graph|api/assets|api/people|api/status|api/cast|face|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
+            r"/(api/clusters|api/graph|api/assets|api/people|api/status|api/cast|api/private|face|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
         if not match:
             self._json(404, {"error": "not found"})
             return
@@ -257,6 +290,8 @@ class _Handler(Sender):
             elif area == "api/cast" and number is None:
                 caster = self.server.caster
                 answer = {"screens": caster.screens()} if query.get("screens") == "1" else caster.status(look=query.get("look") == "1")
+            elif area == "api/private" and number is None:
+                answer = {"entries": private.listed(conn)}
             elif area == "face" and number and frame is None:
                 picture = face_crop(conn, self.server.data_dir, int(number))
                 if picture:
@@ -268,6 +303,8 @@ class _Handler(Sender):
                 file = preview_path(conn, self.server.data_dir, int(number), int(frame))
             elif area == "media" and number and frame is None:
                 file = media_path(conn, int(number))
+            if area in ("api/clusters", "api/graph") and answer is not None:
+                answer["private"] = len(private.all_ids(conn))
         if answer is not None:
             if name and area in ("api/clusters", "api/graph"):
                 answer["person"] = name

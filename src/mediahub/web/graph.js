@@ -17,7 +17,7 @@ let hover = null, drag = null, frame = 0;
 async function loadGraph(signal) {
   const data = await getJson("/api/graph" + query(), signal);
   if (signal.aborted) return true;
-  if (!data.nodes.length) return false;
+  if (!data.nodes.length) { countPrivate(data); return false; }
   const before = new Map(graph && graph.nodes.length <= data.nodes.length * 3 ? graph.nodes.map((node) => [node.id, node]) : []);
   const groups = new Map(data.groups.map((group, i) => [group.id, {
     ...group, angle: i * 2.39996, far: 110 * Math.sqrt(i), hue: Math.round((i * 137.5) % 360), items: [], x: 0, y: 0 }]));
@@ -43,6 +43,7 @@ async function loadGraph(signal) {
   $("graph").hidden = false;
   $("groups").hidden = true;
   chosenPerson(data);
+  countPrivate(data);
   $("total").textContent = total(data.total) + (nodes.length < data.total ? `, ${nodes.length.toLocaleString()} drawn` : "");
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (let i = 0; i < (calm ? 400 : 60) && graph.heat > 0; i++) settle();
@@ -220,12 +221,22 @@ function nodeAt({ x, y }) {
   return graph.nodes.findLast((n) => Math.abs(n.x - x) <= n.w / 2 + slack && Math.abs(n.y - y) <= n.h / 2 + slack) || null;
 }
 
+/* A small picture, or a frame of the video, above the caption. Its space is kept while it loads. */
+function fillHint(hint, node) {
+  const fits = Math.min(220 / (node.width || 4), 200 / (node.height || 3));
+  const picture = el("div", { className: "picture" }, el("img", { alt: "", src: `/preview/${node.id}/0`, onerror: () => picture.remove() }));
+  picture.style.width = Math.round((node.width || 4) * fits) + "px";
+  picture.style.height = Math.round((node.height || 3) * fits) + "px";
+  if (node.kind === "video") picture.append(el("span", { className: "length", textContent: node.duration_s != null ? length(node.duration_s) : "Video" }));
+  if (node.private) picture.append(el("span", { className: "length lock", textContent: "Private" }));
+  hint.replaceChildren(picture, el("p", { textContent: node.caption || (node.kind === "video" ? "Video" : "Photo") }));
+}
+
 function point(node, at) {
-  if (node !== hover) { hover = node; canvas.classList.toggle("over-node", !!node); redraw(); }
   const hint = $("hint");
   hint.hidden = !node;
+  if (node !== hover) { hover = node; canvas.classList.toggle("over-node", !!node); redraw(); if (node) fillHint(hint, node); }
   if (!node) return;
-  hint.textContent = node.caption || (node.kind === "video" ? "Video" : "Photo");
   hint.style.left = Math.max(8, Math.min(at.left + 16, canvas.clientWidth - hint.offsetWidth - 8)) + "px";
   hint.style.top = Math.max(8, at.top + 16 + hint.offsetHeight > canvas.clientHeight ? at.top - hint.offsetHeight - 12 : at.top + 16) + "px";
 }
@@ -267,8 +278,8 @@ function release(event) {
   canvas.classList.remove("moving");
   if (!graph || !was?.node || was.far || event.type === "pointercancel") return;
   point(null);
-  const { items } = was.node.group;
-  openViewer({ items, count: items.length }, items.indexOf(was.node));
+  const { id, name, count, items } = was.node.group;
+  openViewer({ id, name, size: count, private: was.node.group.private, items, count: items.length }, items.indexOf(was.node));
 }
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);

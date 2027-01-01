@@ -35,7 +35,7 @@ def build_graph(
     present = {node["group"] for node in nodes}
     return {
         "total": total,
-        "groups": [{"id": g["id"], "name": g["name"], "count": g["count"]} for g in groups if g["id"] in present],
+        "groups": [{"id": g["id"], "name": g["name"], "count": g["count"], "private": g["private"]} for g in groups if g["id"] in present],
         "nodes": nodes,
         "links": _links(conn, model, [node["id"] for node in nodes]),
     }

@@ -286,3 +286,14 @@ def test_random_photos_report_when_nothing_can_be_read(tmp_path, caster):
     caster.shuffle("tv1", slides(tmp_path, broken=(1, 2, 3)))
     until(lambda: caster.status()["phase"] == "failed")
     assert "disk" in caster.status()["error"]
+
+
+def test_private_photos_leave_the_running_random_photos(tmp_path, caster):
+    caster.shuffle("tv1", slides(tmp_path, count=2, seconds=3600))
+    until(lambda: caster.status()["phase"] == "on")
+    now = caster.status()["item"]["id"]
+    caster.control("pause")
+    caster.leave_out([now])
+    until(lambda: caster.status()["item"]["id"] == 3 - now)  # the other one, at once
+    caster.leave_out([3 - now])
+    until(lambda: caster.status()["phase"] == "off")

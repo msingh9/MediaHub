@@ -25,7 +25,7 @@ def fts_query(q: str) -> str | None:
 
 def _item(row) -> dict[str, Any]:
     keys = ("id", "kind", "width", "height", "duration_s", "caption")
-    return dict(zip(keys, row))
+    return dict(zip(keys, row)) | {"private": bool(row[6])}
 
 
 def _groups(conn: sqlite3.Connection, q: str, kind: str, only: list[int] | None = None) -> list[dict[str, Any]]:
@@ -44,7 +44,7 @@ def _groups(conn: sqlite3.Connection, q: str, kind: str, only: list[int] | None 
         args.append(json.dumps(only))
     rows = conn.execute(
         "SELECT a.id, a.kind, a.width, a.height, a.duration_s, d.caption, "
-        "       coalesce(c.id, 0), coalesce(c.name, 'Not grouped yet') "
+        "       a.id IN (SELECT asset_id FROM private), coalesce(c.id, 0), coalesce(c.name, 'Not grouped yet') "
         "FROM assets a "
         "LEFT JOIN descriptions d ON d.asset_id = a.id "
         "LEFT JOIN cluster_members m ON m.asset_id = a.id "
@@ -55,10 +55,11 @@ def _groups(conn: sqlite3.Connection, q: str, kind: str, only: list[int] | None 
     )
     groups: list[dict[str, Any]] = []
     for row in rows:
-        if not groups or groups[-1]["id"] != row[6]:
-            groups.append({"id": row[6], "name": row[7], "count": 0, "items": []})
-        groups[-1]["items"].append(_item(row[:6]))
+        if not groups or groups[-1]["id"] != row[7]:
+            groups.append({"id": row[7], "name": row[8], "count": 0, "private": 0, "items": []})
+        groups[-1]["items"].append(_item(row[:7]))
         groups[-1]["count"] += 1
+        groups[-1]["private"] += row[6]
     return groups
 
 

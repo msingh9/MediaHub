@@ -6,7 +6,7 @@ import pathlib
 import sqlite3
 from contextlib import contextmanager
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """\
 CREATE TABLE IF NOT EXISTS assets (
@@ -131,6 +131,17 @@ CREATE TABLE IF NOT EXISTS folders (
     path TEXT PRIMARY KEY,
     added_at TEXT NOT NULL,
     last_scan_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS private_entries (             -- one item or one group, marked together
+    id INTEGER PRIMARY KEY,
+    name TEXT,                                         -- of a group; NULL for a single item
+    marked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS private (                     -- left out of random photos on the TV
+    asset_id INTEGER PRIMARY KEY REFERENCES assets(id),
+    entry_id INTEGER NOT NULL REFERENCES private_entries(id)
 );
 """
 

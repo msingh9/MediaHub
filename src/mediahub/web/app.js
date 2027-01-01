@@ -71,7 +71,7 @@ async function load() {
   }
   const pictures = !["people", "folders"].includes(state.view);
   $("unset").hidden = !state.set || !pictures;
-  $("unperson").hidden = true;
+  $("unperson").hidden = $("private").hidden = true;
   $("kinds").hidden = !pictures;
   try {
     if (!pictures) {
@@ -85,6 +85,7 @@ async function load() {
     if (signal.aborted) return;
     hideGraph();
     chosenPerson(data);
+    countPrivate(data);
     $("total").textContent = total(data.total);
     if (data.clusters.length) $("groups").replaceChildren(...data.clusters.map((group) => section(group, signal)));
     else if (state.q.trim() || state.set || state.person) message("Nothing matches.", "Clear search", () => change({ q: "", set: "", person: "" }, true));
@@ -131,6 +132,7 @@ function tile(group, index) {
   if (item.kind === "video" && item.duration_s != null) {
     button.append(el("span", { className: "length", textContent: length(item.duration_s) }));
   }
+  if (item.private) button.append(el("span", { className: "length lock", textContent: "Private" }));
   return button;
 }
 
@@ -145,10 +147,12 @@ function fetchMore(group) {
 
 function section(group, signal) {
   group.signal = signal;
+  group.size = group.count;
   const tiles = el("div", { className: "tiles" });
   const bar = el("div", { className: "bar" },
     el("h2", { textContent: group.name }),
     el("span", { className: "count", textContent: group.count.toLocaleString() }));
+  if (canMark) bar.append(groupMark(group));
   const node = el("section", {}, bar, tiles);
   const draw = (upTo) => {
     while (tiles.children.length > upTo) tiles.lastChild.remove();
@@ -229,6 +233,7 @@ async function show(group, index) {
   try {
     const detail = await getJson(`/api/assets/${item.id}`);
     if (shown === here) details(detail);
+    if (shown === here) $("details").append(viewerMarks(group, index));
   } catch (error) {
     if (shown === here) $("details").replaceChildren(el("p", { textContent: "The details could not be loaded." }));
   }
@@ -288,6 +293,84 @@ $("viewer").addEventListener("keydown", (event) => {
   else return;
   event.preventDefault();
 });
+
+/* ---- private items: shown here, but left out of random photos on the TV ---- */
+
+let canMark = false; // the server knows private items
+let stale = false;   // the page behind the large view must be drawn again
+
+function countPrivate(data) {
+  canMark = data.private !== undefined;
+  $("private").hidden = !data.private;
+  $("private").textContent = `${(data.private || 0).toLocaleString()} private`;
+  if (!data.private) openPrivate(false);
+}
+
+/* Covers what the group shows now, with the filters in use. */
+function markGroup(group, on) {
+  return act({ do: "private", on, group: group.id, q: state.q.trim(), kind: state.kind, set: state.set, person: state.person ? Number(state.person) : undefined });
+}
+
+function working(text, work) {
+  return el("button", { type: "button", textContent: text, onclick: async (event) => {
+    event.target.disabled = true;
+    try { await work(); } catch (error) { event.target.disabled = false; event.target.textContent = error.message; }
+  } });
+}
+
+function groupMark(group) {
+  const on = group.private < group.count;
+  const button = working(on ? "Make private" : "Private. Undo", async () => { await markGroup(group, on); load(); });
+  button.className = "more mark";
+  button.title = on ? "Leave this group out of random photos on the TV" : "Let random photos on the TV use this group again";
+  button.setAttribute("aria-label", `${button.textContent}: ${group.name}`);
+  return button;
+}
+
+/* The buttons in the large view. */
+function viewerMarks(group, index) {
+  const box = el("div", { className: "marks" }), item = group.items[index], what = item.kind === "video" ? "video" : "photo";
+  if (!canMark) return box;
+  const again = () => { stale = true; if (shown?.group === group && shown.index === index) box.replaceWith(viewerMarks(group, index)); };
+  box.append(working(item.private ? `This ${what} is private. Undo` : `Make this ${what} private`, async () => {
+    await act({ do: "private", on: !item.private, item: item.id });
+    item.private = !item.private;
+    group.private += item.private ? 1 : -1;
+    again();
+  }));
+  if (group.id != null && group.size > 1) {
+    const on = group.private < group.size;
+    box.append(working(on ? `Make the group “${group.name}” private (${group.size.toLocaleString()})` : `The group “${group.name}” is private. Undo`, async () => {
+      await markGroup(group, on);
+      for (const other of group.items) other.private = on;
+      group.private = on ? group.size : 0;
+      again();
+    }));
+  }
+  box.append(el("p", { textContent: "Random photos on the TV leave private items out." }));
+  return box;
+}
+
+$("viewer").addEventListener("close", () => { if (stale) { stale = false; load(); } });
+
+async function openPrivate(open) {
+  const box = $("privates");
+  box.hidden = !open;
+  $("private").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  let entries;
+  try { ({ entries } = await getJson("/api/private")); } catch (error) { box.replaceChildren(el("p", { textContent: "The list could not be loaded." })); return; }
+  box.replaceChildren(
+    el("p", { textContent: "Random photos on the TV leave these out. You still see them here." }),
+    ...entries.map((entry) => el("div", { className: "entry" },
+      el("img", { src: `/preview/${entry.item}/0`, alt: "", loading: "lazy" }),
+      el("p", { textContent: entry.group ? `${entry.name} (${entry.count.toLocaleString()})` : entry.name }),
+      working("Undo", async () => { await act({ do: "private", on: false, entry: entry.id }); await load(); if (!box.hidden) openPrivate(true); }))));
+}
+
+$("private").onclick = () => openPrivate($("privates").hidden);
+addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("privates").hidden) { openPrivate(false); $("private").focus(); } });
+document.addEventListener("click", (event) => { if (!$("privates").hidden && event.target.isConnected && !event.target.closest("#privates, #private")) openPrivate(false); });
 
 /* ---- start ---- */
 

@@ -81,6 +81,13 @@ recognition models (~39 MB). After that, `uv run mediahub faces` scans all
 items for faces and assigns names. The server also exposes `/api/people`,
 `/api/status`, and `/face/1` for the web page.
 
+## Private items
+
+Make private, next to a group's name or in the large view, marks a group or a single item.
+Private items stay visible on the page, in search and in Ask, but random photos on the TV leave
+them out. You can still cast one yourself. The private button at the top lists them, with Undo.
+A group is marked as it is now: items that join it later are not private.
+
 ## Casting to a Chromecast
 
 Open a photo or video, press Cast, choose the TV. Previous and next also change

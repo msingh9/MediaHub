@@ -144,7 +144,7 @@ async function shuffle(tv, row) {
   clearTimeout(castTimer);
   follow = false;
   try {
-    await act({ do: "shuffle", device: tv.id, q: state.q.trim(), set: state.set, person: state.view === "people" ? "" : state.person });
+    await act({ do: "shuffle", device: tv.id, q: state.q.trim(), set: state.set, person: state.person && state.view !== "people" ? Number(state.person) : undefined });
   } catch (error) { row.firstChild.lastChild.textContent = error.message; return; }
   openScreens(false);
   if (mine === asked) pollCast();
