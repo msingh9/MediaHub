@@ -44,6 +44,7 @@ async function loadGraph(signal) {
   $("groups").hidden = true;
   chosenPerson(data);
   countPrivate(data);
+  countLeftOut(data);
   $("total").textContent = total(data.total) + (nodes.length < data.total ? `, ${nodes.length.toLocaleString()} drawn` : "");
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (let i = 0; i < (calm ? 400 : 60) && graph.heat > 0; i++) settle();
@@ -160,7 +161,7 @@ function fit() {
 function draw() {
   const scale = devicePixelRatio || 1, width = canvas.clientWidth, height = canvas.clientHeight, { zoom } = camera;
   const style = getComputedStyle(document.documentElement), ink = (name) => style.getPropertyValue(name).trim();
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = isDark();
   const lit = hover && new Set([hover, ...hover.near]);
   pen.setTransform(1, 0, 0, 1, 0, 0);
   pen.clearRect(0, 0, canvas.width, canvas.height);

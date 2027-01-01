@@ -3,6 +3,7 @@
 const FIRST = 12;
 const $ = (id) => document.getElementById(id);
 const state = { q: "", kind: "", set: "", person: "", view: "" };
+const PAGES = ["people", "folders", "settings"]; // views that do not show pictures
 let request = new AbortController();
 
 function el(tag, props = {}, ...children) {
@@ -18,7 +19,7 @@ function readAddress() {
   state.q = params.get("q") || "";
   state.kind = ["photo", "video"].includes(params.get("kind")) ? params.get("kind") : "";
   state.set = params.get("set") || "";
-  state.view = ["graph", "people", "folders"].includes(params.get("view")) ? params.get("view") : "";
+  state.view = ["graph", ...PAGES].includes(params.get("view")) ? params.get("view") : "";
   state.person = /^\d+$/.test(params.get("person") || "") ? params.get("person") : "";
 }
 
@@ -34,7 +35,7 @@ function query(extra = {}) {
 function change(update, newStep) {
   clearTimeout(typing);
   // Filters belong to the pictures, so they lead back to them.
-  if (!("view" in update) && ["people", "folders"].includes(state.view)) update = { person: "", ...update, view: "" };
+  if (!("view" in update) && PAGES.includes(state.view)) update = { person: "", ...update, view: "" };
   Object.assign(state, update);
   history[newStep ? "pushState" : "replaceState"](null, "", "/" + query({ view: state.view }));
   load();
@@ -67,17 +68,18 @@ async function load() {
     button.setAttribute("aria-pressed", String(button.dataset.kind === state.kind));
   }
   for (const button of $("views").children) {
-    button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
+    if (button.dataset.view === state.view) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
   }
-  const pictures = !["people", "folders"].includes(state.view);
+  const pictures = !PAGES.includes(state.view);
+  document.body.classList.toggle("page", !pictures);
   $("unset").hidden = !state.set || !pictures;
-  $("unperson").hidden = $("private").hidden = true;
-  $("kinds").hidden = !pictures;
+  $("unperson").hidden = $("private").hidden = $("leftout").hidden = true;
+  $("kinds").hidden = $("facts").hidden = !pictures;
   try {
     if (!pictures) {
       hideGraph();
       $("total").textContent = "";
-      await (state.view === "people" ? loadPeople(signal) : loadFolders(signal));
+      await { people: loadPeople, folders: loadFolders, settings: loadSettings }[state.view](signal);
       return;
     }
     if (state.view === "graph" && await loadGraph(signal)) return;
@@ -86,9 +88,11 @@ async function load() {
     hideGraph();
     chosenPerson(data);
     countPrivate(data);
+    countLeftOut(data);
     $("total").textContent = total(data.total);
     if (data.clusters.length) $("groups").replaceChildren(...data.clusters.map((group) => section(group, signal)));
     else if (state.q.trim() || state.set || state.person) message("Nothing matches.", "Clear search", () => change({ q: "", set: "", person: "" }, true));
+    else if (data.left_out) message("Your settings leave everything out here.", "Open settings", () => change({ view: "settings" }, true));
     else message(state.kind ? "Nothing of this kind yet." : "No photos or videos yet.", "Add a folder", () => change({ view: "folders" }, true));
   } catch (error) {
     if (signal.aborted) return;
@@ -102,6 +106,11 @@ async function load() {
 function chosenPerson(data) {
   $("unperson").hidden = !state.person;
   $("unperson").textContent = `${data.person || "Unknown person"} ×`;
+}
+
+function countLeftOut(data) {
+  $("leftout").hidden = !data.left_out;
+  $("leftout").textContent = `${(data.left_out || 0).toLocaleString()} left out`;
 }
 
 function total(count) {
@@ -130,7 +139,7 @@ function tile(group, index) {
   const alt = item.caption || (item.kind === "video" ? "Video" : "Photo");
   button.append(el("img", { loading: "lazy", decoding: "async", alt, src: `/preview/${item.id}/0` }));
   if (item.kind === "video" && item.duration_s != null) {
-    button.append(el("span", { className: "length", textContent: length(item.duration_s) }));
+    button.append(el("span", { className: "length film", textContent: length(item.duration_s) }));
   }
   if (item.private) button.append(el("span", { className: "length lock", textContent: "Private" }));
   return button;
@@ -145,6 +154,24 @@ function fetchMore(group) {
   return group.pending;
 }
 
+/* One row that scrolls sideways, with arrows for a mouse. The keyboard moves from picture to picture. */
+function shelf(tiles) {
+  const arrow = (side, text) => {
+    const button = el("button", { type: "button", className: `slide ${side}`, textContent: text, tabIndex: -1, hidden: true,
+      onclick: () => tiles.scrollBy({ left: (side === "left" ? -0.85 : 0.85) * tiles.clientWidth, behavior: "smooth" }) });
+    button.setAttribute("aria-hidden", "true");
+    return button;
+  };
+  const left = arrow("left", "‹"), right = arrow("right", "›");
+  const check = () => {
+    left.hidden = tiles.scrollLeft < 8;
+    right.hidden = tiles.scrollLeft + tiles.clientWidth > tiles.scrollWidth - 8;
+  };
+  tiles.addEventListener("scroll", check, { passive: true });
+  new ResizeObserver(check).observe(tiles);
+  return el("div", { className: "shelf" }, tiles, left, right);
+}
+
 function section(group, signal) {
   group.signal = signal;
   group.size = group.count;
@@ -153,7 +180,7 @@ function section(group, signal) {
     el("h2", { textContent: group.name }),
     el("span", { className: "count", textContent: group.count.toLocaleString() }));
   if (canMark) bar.append(groupMark(group));
-  const node = el("section", {}, bar, tiles);
+  const node = el("section", {}, bar, shelf(tiles));
   const draw = (upTo) => {
     while (tiles.children.length > upTo) tiles.lastChild.remove();
     for (let i = tiles.children.length; i < upTo; i++) tiles.append(tile(group, i));
@@ -383,12 +410,13 @@ for (const button of $("kinds").children) {
   button.onclick = () => { if (button.dataset.kind !== state.kind) change({ kind: button.dataset.kind }, true); };
 }
 for (const button of $("views").children) {
-  button.onclick = () => { if (button.dataset.view !== state.view || state.view === "people" && state.person) {
-    const both = (view) => ["people", "folders"].includes(view);
+  button.onclick = () => { scrollTo(0, 0); if (button.dataset.view !== state.view || state.view === "people" && state.person) {
+    const both = (view) => PAGES.includes(view);
     change({ view: button.dataset.view, ...(both(button.dataset.view) || both(state.view) ? { person: "" } : {}) }, true);
   } };
 }
 $("unperson").onclick = () => change({ person: "" }, true);
+$("leftout").onclick = () => { change({ view: "settings" }, true); scrollTo(0, 0); };
 $("unset").onclick = () => change({ set: "" }, true);
 addEventListener("popstate", () => { $("viewer").close(); readAddress(); load(); });
 

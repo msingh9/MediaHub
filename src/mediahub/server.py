@@ -12,7 +12,7 @@ from contextlib import closing
 from http.server import ThreadingHTTPServer
 from typing import Any
 
-from mediahub import faces, folders, people, private
+from mediahub import choices, faces, folders, people, private
 from mediahub.assistant import MAX_TEXT, Assistant
 from mediahub.db import connection
 from mediahub.graph import build_graph
@@ -31,6 +31,7 @@ _PAGES = {
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/cast.js": ("cast.js", "text/javascript; charset=utf-8"),
     "/people.js": ("people.js", "text/javascript; charset=utf-8"),
+    "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
     "/folders.js": ("folders.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
@@ -156,6 +157,7 @@ class _Handler(Sender):
                     people.rename(conn, number, ask.get("name"))
                 elif what == "forget" and number:
                     people.forget(conn, number)
+                    choices.forget(conn, "person", number)
                 elif what == "add_folder":
                     folder = folders.check(ask.get("path"), data_dir)
                     folders.add(conn, folder)
@@ -163,6 +165,12 @@ class _Handler(Sender):
                     folder = folders.check(ask.get("path"), data_dir)
                 elif what == "remove_folder":
                     folders.remove(conn, str(ask.get("path")))
+                    choices.forget(conn, "folder", ask.get("path"))
+                elif what == "include":
+                    choices.choose(conn, ask.get("what"), ask.get("value"), ask.get("mode"))
+                    self.server.caster.leave_out(sorted(choices.left_out(conn, tv=True)))
+                elif what == "look":
+                    choices.set_look(conn, ask.get("theme"), ask.get("own"))
                 elif what == "cast":
                     item = cast_item(conn, ask.get("item"))
                 elif what == "private":
@@ -229,13 +237,14 @@ class _Handler(Sender):
         return []
 
     def _slides(self, conn: sqlite3.Connection, ask: dict[str, Any]) -> Slides:
-        """The photos the page shows now, without the private ones."""
+        """The photos the page shows now, without the private ones and what the settings leave out."""
         q, only = self._seen(conn, ask)
-        kept_back = private.all_ids(conn)
+        marked, kept_back = private.all_ids(conn), choices.left_out(conn, tv=True)
         found = matching_ids(conn, q, "photo", only)
-        ids = [i for i in found if i not in kept_back]
+        ids = [i for i in found if i not in marked and i not in kept_back]
         if found and not ids:
-            raise people.Problem("All photos here are private.")
+            raise people.Problem("All photos here are private." if marked.issuperset(found)
+                                 else "Your settings keep all photos here out of random play.")
         open_db = self._open_db
 
         def fetch(asset_id: int) -> dict[str, Any]:
@@ -252,7 +261,7 @@ class _Handler(Sender):
             self._bytes(200, (_WEB / name).read_bytes(), content_type)
             return
         match = re.fullmatch(
-            r"/(api/clusters|api/graph|api/assets|api/people|api/status|api/cast|api/private|face|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
+            r"/(api/clusters|api/graph|api/assets|api/people|api/status|api/cast|api/private|api/settings|face|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
         if not match:
             self._json(404, {"error": "not found"})
             return
@@ -292,6 +301,8 @@ class _Handler(Sender):
                 answer = {"screens": caster.screens()} if query.get("screens") == "1" else caster.status(look=query.get("look") == "1")
             elif area == "api/private" and number is None:
                 answer = {"entries": private.listed(conn)}
+            elif area == "api/settings" and number is None:
+                answer = {"look": choices.look(conn)} | ({} if query.get("look") == "1" else choices.listed(conn))
             elif area == "face" and number and frame is None:
                 picture = face_crop(conn, self.server.data_dir, int(number))
                 if picture:
@@ -305,6 +316,8 @@ class _Handler(Sender):
                 file = media_path(conn, int(number))
             if area in ("api/clusters", "api/graph") and answer is not None:
                 answer["private"] = len(private.all_ids(conn))
+                if number is None:
+                    answer["left_out"] = choices.count_left_out(conn)
         if answer is not None:
             if name and area in ("api/clusters", "api/graph"):
                 answer["person"] = name

@@ -10,6 +10,7 @@ from typing import Any
 
 from PIL import Image
 
+from mediahub.choices import as_json, left_out
 from mediahub.people import faces_in
 
 
@@ -29,9 +30,16 @@ def _item(row) -> dict[str, Any]:
 
 
 def _groups(conn: sqlite3.Connection, q: str, kind: str, only: list[int] | None = None) -> list[dict[str, Any]]:
-    """All groups with all their matching items, in display order. *only* limits them to these ids."""
+    """All groups with all their matching items, in display order. *only* limits them to these ids.
+
+    What the user left out in the settings is never in them.
+    """
     where = ["EXISTS (SELECT 1 FROM files f WHERE f.asset_id = a.id AND f.missing_since IS NULL)"]
     args: list[Any] = []
+    hidden = left_out(conn)
+    if hidden:
+        where.append("a.id NOT IN (SELECT value FROM json_each(?))")
+        args.append(as_json(hidden))
     query = fts_query(q)
     if query:
         where.append("a.id IN (SELECT rowid FROM search WHERE search MATCH ?)")

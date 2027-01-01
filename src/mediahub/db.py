@@ -6,7 +6,7 @@ import pathlib
 import sqlite3
 from contextlib import contextmanager
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """\
 CREATE TABLE IF NOT EXISTS assets (
@@ -143,6 +143,15 @@ CREATE TABLE IF NOT EXISTS private (                     -- left out of random p
     asset_id INTEGER PRIMARY KEY REFERENCES assets(id),
     entry_id INTEGER NOT NULL REFERENCES private_entries(id)
 );
+
+CREATE TABLE IF NOT EXISTS choices (                     -- what the library leaves out, see choices.py
+    what TEXT NOT NULL CHECK (what IN ('kind', 'folder', 'person', 'word')),
+    value TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('none', 'here')), -- left out everywhere, or only of random photos on the TV
+    PRIMARY KEY (what, value)
+);
+
+CREATE TABLE IF NOT EXISTS look (value TEXT NOT NULL);   -- one row of JSON: the theme, and the themes the user made
 """
 
 

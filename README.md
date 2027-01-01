@@ -81,6 +81,19 @@ recognition models (~39 MB). After that, `uv run mediahub faces` scans all
 items for faces and assigns names. The server also exposes `/api/people`,
 `/api/status`, and `/face/1` for the web page.
 
+## Settings
+
+Settings, at the bottom of the side bar, has two parts.
+
+Theme: "Same as this Mac", eight ready-made themes, or your own. "Make your own" asks for four colours
+(background, cards, text, accent) and a name; the other colours are worked out from them. The theme is
+kept in the database, so every browser on this Mac shows it.
+
+What to include: kinds (photos, videos, drawings and art, screenshots and documents, very small pictures),
+folders, people you named, and words of your own. "Leave out" applies to the whole library: groups, graph,
+search, Ask and random photos on the TV. "Not in random photos" only applies to the TV. Nothing is deleted.
+Drawings, screenshots and words are found through the descriptions, so a few can be missed or wrong.
+
 ## Private items
 
 Make private, next to a group's name or in the large view, marks a group or a single item.

@@ -120,7 +120,7 @@ async function drawScreens() {
     box.replaceChildren(el("p", { textContent: problem || "No Chromecast found. It must be on and on the same Wi-Fi as this Mac." }), again);
     return;
   }
-  const part = state.view !== "people" && state.person || state.q.trim() || state.set;
+  const part = !PAGES.includes(state.view) && state.person || state.q.trim() || state.set;
   box.replaceChildren(el("p", { className: "what", textContent: part ? "Random photos come from what the page shows now." : "Random photos come from your whole library. Search first to play only some." }), ...screens.map((tv) => {
     const text = tv.running == null ? "Does not answer" : tv.running ? `Showing: ${tv.running}` : "Nothing is being cast";
     const row = el("div", { className: "tv" }, el("p", {}, el("b", { textContent: tv.name }), el("br"), text));
@@ -144,7 +144,7 @@ async function shuffle(tv, row) {
   clearTimeout(castTimer);
   follow = false;
   try {
-    await act({ do: "shuffle", device: tv.id, q: state.q.trim(), set: state.set, person: state.person && state.view !== "people" ? Number(state.person) : undefined });
+    await act({ do: "shuffle", device: tv.id, q: state.q.trim(), set: state.set, person: state.person && !PAGES.includes(state.view) ? Number(state.person) : undefined });
   } catch (error) { row.firstChild.lastChild.textContent = error.message; return; }
   openScreens(false);
   if (mine === asked) pollCast();

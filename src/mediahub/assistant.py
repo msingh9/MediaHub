@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from mediahub.choices import left_out
 from mediahub.embed import DIM, normalize
 from mediahub.library import fts_query
 from mediahub.people import items_of, names
@@ -183,7 +184,10 @@ class Assistant:
             known = self._conversations.get(key or "")
         chat = known.copy() if known else _Conversation()
         key = key if known else secrets.token_urlsafe(9)
-        chat.sets["all"] = [i for i, in conn.execute(f"SELECT a.id FROM assets a WHERE {_PRESENT} ORDER BY a.id")]
+        hidden = left_out(conn)
+        chat.sets["all"] = [i for i, in conn.execute(f"SELECT a.id FROM assets a WHERE {_PRESENT} ORDER BY a.id") if i not in hidden]
+        # Sets of earlier turns can hold items that the settings leave out by now.
+        chat.sets = {name: [i for i in ids if i not in hidden] for name, ids in chat.sets.items()}
         chat.sets["current"] = current
         chat.messages.append({"role": "user", "content": f'{text}\n\n("current" now has {len(current)} of {len(chat.sets["all"])} items)'})
         system = {"role": "system", "content": self._prompt(conn, chat.sets["all"])}
@@ -258,7 +262,7 @@ class Assistant:
     def _prompt(self, conn: sqlite3.Connection, ids: list[int]) -> str:
         photos, videos, first, last, guessed = conn.execute(
             "SELECT sum(kind = 'photo'), sum(kind = 'video'), min(taken_at), max(taken_at), sum(taken_at_source = 'mtime') "
-            f"FROM assets a WHERE {_PRESENT}").fetchone()
+            "FROM assets a WHERE a.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchone()
         summary = f"{photos or 0} photos and {videos or 0} videos, dated {(first or '?')[:10]} to {(last or '?')[:10]}."
         if guessed:
             summary += f" For {guessed} items the date is only the file's date, so it can be wrong."

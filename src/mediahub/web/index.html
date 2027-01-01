@@ -3,10 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>MediaHub</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
+<script>
+  // The theme of the last visit, before anything is drawn. settings.js writes it.
+  try {
+    const look = JSON.parse(localStorage.getItem("mediahub-look"));
+    if (look) { for (const name in look.vars) document.documentElement.style.setProperty(name, look.vars[name]); document.documentElement.dataset.dark = look.dark; }
+  } catch (error) { /* the usual colours */ }
+</script>
+<script src="/settings.js" defer></script>
 <script src="/graph.js" defer></script>
 <script src="/chat.js" defer></script>
 <script src="/people.js" defer></script>
@@ -15,28 +22,34 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header>
+<nav id="side" aria-label="View">
   <h1>MediaHub</h1>
-  <input id="q" type="search" aria-label="Search" placeholder="Search captions, tags and text" autocomplete="off" spellcheck="false">
-  <div id="views" class="choice" role="group" aria-label="View">
+  <div id="views">
     <button type="button" data-view="">Groups</button>
     <button type="button" data-view="graph">Graph</button>
     <button type="button" data-view="people">People</button>
     <button type="button" data-view="folders">Folders</button>
+    <button type="button" data-view="settings">Settings</button>
   </div>
+</nav>
+<header>
+  <input id="q" type="search" aria-label="Search" placeholder="Search captions, tags and text" autocomplete="off" spellcheck="false">
   <div id="kinds" class="choice" role="group" aria-label="Show">
     <button type="button" data-kind="">All</button>
     <button type="button" data-kind="photo">Photos</button>
     <button type="button" data-kind="video">Videos</button>
   </div>
-  <p id="total" aria-live="polite"></p>
-  <button type="button" id="unperson" hidden></button>
-  <button type="button" id="unset" hidden>Chosen in the chat ×</button>
-  <button type="button" id="private" aria-expanded="false" aria-controls="privates" hidden></button>
-  <div id="privates" role="group" aria-label="Private items" hidden></div>
   <button type="button" id="tv" aria-expanded="false" aria-controls="screens">TV</button>
   <div id="screens" role="group" aria-label="TVs" hidden></div>
   <button type="button" id="ask" aria-expanded="false" aria-controls="chat">Ask</button>
+  <div id="facts">
+    <p id="total" aria-live="polite"></p>
+    <button type="button" id="unperson" hidden></button>
+    <button type="button" id="unset" hidden>Chosen in the chat ×</button>
+    <button type="button" id="private" aria-expanded="false" aria-controls="privates" hidden></button>
+    <button type="button" id="leftout" title="Choose what to include" hidden></button>
+  </div>
+  <div id="privates" role="group" aria-label="Private items" hidden></div>
 </header>
 <main id="groups"></main>
 <div id="graph" hidden>
