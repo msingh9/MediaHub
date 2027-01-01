@@ -214,3 +214,75 @@ def test_leftovers_of_a_cut_off_run_are_removed(tmp_path):
     (tmp_path / "cast" / "x.mp4").write_bytes(b"x")
     cast.Caster(tmp_path, Tvs())
     assert [f.name for f in (tmp_path / "cast").iterdir()] == ["x.mp4"]
+
+
+def slides(folder, count=3, seconds=0.2, broken=()):
+    def fetch(number):
+        if number in broken:
+            raise Problem("gone")
+        return photo(folder, f"{number}.png", (40, 30)) | {"id": number}
+    return cast.Slides(range(1, count + 1), fetch, seconds)
+
+
+def until(check, seconds=10):
+    end = time.monotonic() + seconds
+    while not check() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert check()
+
+
+def test_slides_repeat_only_after_all_were_shown():
+    drawn = cast.Slides(range(50), None)
+    assert sorted(drawn.draw() for _ in range(50)) == list(range(50)) == sorted(drawn.draw() for _ in range(50))
+
+
+def test_random_photos_go_on_until_stopped(tmp_path, caster):
+    seen = set()
+    caster.shuffle("tv1", slides(tmp_path, broken=(2,)))
+    until(lambda: seen.add((caster.status()["item"] or {}).get("id")) or {1, 3} <= seen)
+    assert 2 not in seen and caster.status()["slides"]["count"] == 3
+    caster.control("stop")
+    assert caster.status()["phase"] == "off" and "slides" not in caster.status()
+
+
+def test_pause_next_and_pace(tmp_path, caster):
+    caster.shuffle("tv1", slides(tmp_path, seconds=3600))
+    media = caster._chromecasts.tv.media_controller
+    until(lambda: caster.status()["phase"] == "on")
+    first = media.url
+    caster.control("pause")
+    caster.control("pace", 5)
+    assert caster.status()["slides"] == {"paused": True, "seconds": 5, "count": 3}
+    caster.control("next")
+    until(lambda: media.url != first)
+    with pytest.raises(Problem):
+        caster.control("pace", 0)
+
+
+def test_random_photos_never_take_the_tv_back(tmp_path, caster):
+    caster.shuffle("tv1", slides(tmp_path, seconds=3600))
+    tv = caster._chromecasts.tv
+    until(lambda: caster.status()["phase"] == "on")
+    time.sleep(0.3)
+    last = tv.media_controller.url
+    tv.app_id = "another app"
+    until(lambda: caster.status()["phase"] == "off")
+    time.sleep(0.3)
+    assert tv.media_controller.url == last and not tv.left
+
+
+def test_casting_one_item_ends_the_random_photos(tmp_path, caster):
+    caster.shuffle("tv1", slides(tmp_path))
+    until(lambda: caster.status()["phase"] == "on")
+    caster.cast(None, photo(tmp_path, "one.png") | {"id": 99})
+    until_shown(caster)
+    time.sleep(0.6)
+    assert caster.status()["item"]["id"] == 99 and "slides" not in caster.status()
+
+
+def test_random_photos_report_when_nothing_can_be_read(tmp_path, caster):
+    with pytest.raises(Problem):
+        caster.shuffle("tv1", slides(tmp_path, count=0))
+    caster.shuffle("tv1", slides(tmp_path, broken=(1, 2, 3)))
+    until(lambda: caster.status()["phase"] == "failed")
+    assert "disk" in caster.status()["error"]

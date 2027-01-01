@@ -64,9 +64,20 @@ function drawCast() {
   document.body.classList.toggle("on-tv", !!onTv);
   $("tv").textContent = onTv?.device ? `On ${onTv.device.name}` : "TV";
   if (!onTv) return;
-  const { phase, share, device, error, media } = onTv, name = device?.name || "the TV";
+  const { phase, share, device, error, media, slides } = onTv, name = device?.name || "the TV";
   const video = phase === "on" && onTv.item?.kind === "video" && media;
   const ended = video && media.state === "IDLE";
+  $("cast-next").hidden = $("cast-pace").hidden = !slides;
+  if (slides) {
+    $("cast-text").textContent = phase === "preparing" ? `Starting random photos on ${name}…` : `Random photos on ${name}: ${onTv.item?.title || "Photo"}`;
+    for (const id of ["cast-at", "cast-seek"]) $(id).hidden = true;
+    $("cast-volume").parentNode.hidden = true;
+    $("cast-play").hidden = false;
+    $("cast-play").textContent = slides.paused ? "Play" : "Pause";
+    const pace = $("cast-pace").querySelector("select");
+    if (document.activeElement !== pace) pace.value = String(slides.seconds);
+    return;
+  }
   $("cast-text").textContent = error
     || (phase === "preparing" ? (share > 0 && share < 1 ? `Converting for ${name}: ${Math.round(share * 100)}%` : `Sending to ${name}…`)
       : `On ${name}: ${onTv.item?.title || (onTv.item?.kind === "video" ? "Video" : "Photo")}`);
@@ -102,10 +113,6 @@ async function drawScreens() {
   let screens, problem = "";
   try {
     ({ screens } = await getJson("/api/cast?screens=1"));
-    if (!screens) {  // the server was started before it could do this
-      screens = onTv?.device ? [{ ...onTv.device, running: "MediaHub" }] : [];
-      problem = "MediaHub is not casting right now. To see what else your TVs show, MediaHub must be restarted first.";
-    }
   } catch (error) { problem = "The TVs could not be reached. Is the MediaHub server running?"; }
   if (box.hidden) return;
   const again = el("button", { type: "button", className: "more", textContent: "Look again", onclick: drawScreens });
@@ -113,9 +120,11 @@ async function drawScreens() {
     box.replaceChildren(el("p", { textContent: problem || "No Chromecast found. It must be on and on the same Wi-Fi as this Mac." }), again);
     return;
   }
-  box.replaceChildren(...screens.map((tv) => {
+  const part = state.view !== "people" && state.person || state.q.trim() || state.set;
+  box.replaceChildren(el("p", { className: "what", textContent: part ? "Random photos come from what the page shows now." : "Random photos come from your whole library. Search first to play only some." }), ...screens.map((tv) => {
     const text = tv.running == null ? "Does not answer" : tv.running ? `Showing: ${tv.running}` : "Nothing is being cast";
     const row = el("div", { className: "tv" }, el("p", {}, el("b", { textContent: tv.name }), el("br"), text));
+    if (tv.running != null) row.append(el("button", { type: "button", textContent: "Play random photos", onclick: () => shuffle(tv, row) }));
     if (tv.running) row.append(el("button", { type: "button", textContent: "Disconnect", onclick: async (event) => {
       event.target.disabled = true;
       event.target.textContent = "Disconnecting…";
@@ -128,6 +137,17 @@ async function drawScreens() {
     } }));
     return row;
   }), again);
+}
+
+async function shuffle(tv, row) {
+  const mine = ++asked;
+  clearTimeout(castTimer);
+  follow = false;
+  try {
+    await act({ do: "shuffle", device: tv.id, q: state.q.trim(), set: state.set, person: state.view === "people" ? "" : state.person });
+  } catch (error) { row.firstChild.lastChild.textContent = error.message; return; }
+  openScreens(false);
+  if (mine === asked) pollCast();
 }
 
 function openScreens(open) {
@@ -162,7 +182,10 @@ document.getElementById("cast").onclick = () => {
   else if ($("tvs").hidden) chooseTv();
   else $("tvs").hidden = true;
 };
+document.getElementById("cast-next").onclick = () => steer("next");
+document.querySelector("#cast-pace select").onchange = (event) => { steer("pace", Number(event.target.value)); event.target.blur(); };
 document.getElementById("cast-play").onclick = () => {
+  if (onTv.slides) { steer(onTv.slides.paused ? "play" : "pause"); return; }
   if (onTv.media.state === "IDLE") {
     const { item, device } = onTv;
     onTv = { phase: "preparing", share: 0, item, device, error: "" };

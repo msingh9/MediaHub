@@ -85,7 +85,12 @@ items for faces and assigns names. The server also exposes `/api/people`,
 
 Open a photo or video, press Cast, choose the TV. Previous and next also change
 the TV. Stop casting ends it. The TV button at the top of the page shows what
-each TV is playing and can disconnect it, also after MediaHub was restarted. While casting, a second small server shares only
+each TV is playing and can disconnect it, also after MediaHub was restarted.
+
+Play random photos, also under the TV button, shows photos one after another until
+you stop. They come from your whole library, or from your search if there is one.
+It goes on when the page is closed, and ends when the TV is used for something else.
+ While casting, a second small server shares only
 the cast item, only with that TV — the page itself stays on this Mac. Videos a
 Chromecast can't play are converted first. Copies are kept in `data/cast`, at
 most 5 GB. Originals are only read. If no Chromecast is found: same Wi-Fi, and

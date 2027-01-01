@@ -16,7 +16,7 @@ from mediahub import faces, folders, people
 from mediahub.assistant import MAX_TEXT, Assistant
 from mediahub.db import connection
 from mediahub.graph import build_graph
-from mediahub.cast import Caster, cast_item
+from mediahub.cast import Caster, Slides, cast_item
 from mediahub.jobs import Jobs
 from mediahub.library import asset_detail, cluster_items, face_crop, list_clusters, matching_ids, media_path, preview_path
 from mediahub.sending import Sender, parse_range  # noqa: F401 (parse_range is used by the tests)
@@ -165,12 +165,16 @@ class _Handler(Sender):
                     folders.remove(conn, str(ask.get("path")))
                 elif what == "cast":
                     item = cast_item(conn, ask.get("item"))
+                elif what == "shuffle":
+                    slides = self._slides(conn, ask)
                 elif what not in ("cast_control", "release_tv", "choose_folder", "find_faces", "stop"):
                     self._json(400, {"error": "bad request"})
                     return
                 counts = progress(conn)
             if what == "cast":
                 self.server.caster.cast(ask.get("device"), item, ask.get("at"))
+            elif what == "shuffle":
+                self.server.caster.shuffle(ask.get("device"), slides)
             elif what == "cast_control":
                 self.server.caster.control(ask.get("command"), ask.get("value"))
             elif what == "release_tv":
@@ -189,6 +193,22 @@ class _Handler(Sender):
             self._json(409, {"error": str(exc)})
             return
         self._json(200, answer)
+
+    def _slides(self, conn: sqlite3.Connection, ask: dict[str, Any]) -> Slides:
+        """The photos the page shows now: all, or those of a search, a chat result or a person."""
+        q, token, who = (ask.get(key) or "" for key in ("q", "set", "person"))
+        if not all(isinstance(v, str) for v in (q, token, who)) or not re.fullmatch(r"[0-9]{0,15}", who):
+            raise people.Problem("That did not work.")
+        chosen = self.server.assistant.result(token) if token else None
+        if token and chosen is None:
+            raise people.Problem("The result of that chat is gone. Ask again, or clear it.")
+        ids = matching_ids(conn, q, "photo", _both(chosen, people.items_of(conn, int(who)) if who else None))
+        open_db = self._open_db
+
+        def fetch(asset_id: int) -> dict[str, Any]:
+            with closing(open_db()) as reader:
+                return cast_item(reader, asset_id)
+        return Slides(ids, fetch)
 
     def _event(self, event: dict[str, Any]) -> None:
         self.wfile.write(json.dumps(event).encode() + b"\n")

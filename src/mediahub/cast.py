@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import random
 import secrets
 import shutil
 import socket
@@ -258,6 +259,19 @@ class Chromecasts:
             self._browser = None
 
 
+class Slides:
+    """Photos in random order. Each comes once before any comes again."""
+
+    def __init__(self, ids: list[int], fetch: Callable[[int], dict[str, Any]], seconds: float = 10) -> None:
+        self._ids, self._left, self.fetch, self.seconds = list(ids), [], fetch, seconds
+        self.count, self.paused, self.skip = len(self._ids), False, False
+
+    def draw(self) -> int:
+        if not self._left:
+            self._left = random.sample(self._ids, len(self._ids))
+        return self._left.pop()
+
+
 class Caster:
     """What is on the TV. Casting runs in the background; the newest request wins."""
 
@@ -274,6 +288,7 @@ class Caster:
         self._awake: subprocess.Popen | None = None
         self._device: dict[str, str] | None = None
         self._item: dict[str, Any] | None = None
+        self._slides: Slides | None = None  # the running slideshow
         self._phase, self._share, self._error, self._loaded_at = "off", 0.0, "", 0.0
 
     def status(self, look: bool = False) -> dict[str, Any]:
@@ -288,7 +303,9 @@ class Caster:
             cast, phase = self._cast, self._phase
             item = self._item and {key: self._item[key] for key in ("id", "kind", "title")}
             answer |= {"phase": phase, "device": self._device, "item": item, "share": self._share, "error": self._error}
-            loaded, tv = self._loaded_at, self._tv
+            loaded, tv, slides = self._loaded_at, self._tv, self._slides
+        if slides:
+            answer["slides"] = {"paused": slides.paused, "seconds": slides.seconds, "count": slides.count}
         if phase != "on" or cast is None:
             return answer
         if cast.app_id not in (None, RECEIVER) and time.monotonic() - loaded > 10:
@@ -342,16 +359,85 @@ class Caster:
         """Show an item. Without a device, on the connected one."""
         start = float(at) if isinstance(at, (int, float)) and 0 < at < 1e6 and item["kind"] == "video" else None
         with self._lock:
-            if device_id is None and self._device:
-                device_id = self._device["id"]
-            if not isinstance(device_id, str):
-                raise Problem("Choose a Chromecast first.")
-            self._turn += 1
+            device_id = self._choose(device_id)
+            self._slides, self._item = None, item
             turn = self._turn
-            self._item, self._phase, self._share, self._error = item, "preparing", 0.0, ""
-            if not self._device or self._device["id"] != device_id:
-                self._device = {"id": device_id, "name": next((d["name"] for d in self._chromecasts.find(0) if d["id"] == device_id), "Chromecast")}
         threading.Thread(target=self._show, args=(turn, device_id, item, start), daemon=True).start()
+
+    def _choose(self, device_id: Any) -> str:
+        """Begin something new on a TV. Call with the lock held."""
+        if device_id is None and self._device:
+            device_id = self._device["id"]
+        if not isinstance(device_id, str):
+            raise Problem("Choose a Chromecast first.")
+        self._turn += 1
+        self._phase, self._share, self._error = "preparing", 0.0, ""
+        if not self._device or self._device["id"] != device_id:
+            self._device = {"id": device_id, "name": next((d["name"] for d in self._chromecasts.find(0) if d["id"] == device_id), "Chromecast")}
+        return device_id
+
+    def shuffle(self, device_id: Any, slides: Slides) -> None:
+        """Show photos in random order until something else is asked for."""
+        if not slides.count:
+            raise Problem("There are no photos here to play.")
+        with self._lock:
+            device_id = self._choose(device_id)
+            self._slides, self._item = slides, None
+        threading.Thread(target=self._play, args=(device_id, slides), daemon=True).start()
+
+    def _play(self, device_id: str, slides: Slides) -> None:
+        unreadable, begun = 0, False
+        while self._slides is slides:
+            try:
+                item = slides.fetch(slides.draw())
+                make_file(item, self._folder, lambda share: None, lambda: self._slides is slides)
+                unreadable = 0
+            except Exception:
+                unreadable += 1  # skip it, unless everything fails, as when a disk is gone
+                if unreadable >= min(20, slides.count):
+                    self._fail(slides, "These photos can't be read right now. Is their disk connected?")
+                continue
+            if begun and (self._cast is None or self._cast.app_id != RECEIVER):
+                if self._slides is slides:
+                    self._end()  # taken over while this photo was read
+                return
+            with self._lock:
+                if self._slides is not slides:
+                    return
+                self._turn += 1
+                turn, self._item = self._turn, item
+            self._show(turn, device_id, item, None)
+            if self._phase == "failed" or not self._linger(slides):
+                return
+            begun = True
+
+    def _linger(self, slides: Slides) -> bool:
+        """Leave the photo on the TV for its time. False ends the slideshow."""
+        began, shown, seen = time.monotonic(), 0.0, False
+        slides.skip = False
+        while self._slides is slides:
+            cast, tv = self._cast, self._tv
+            if cast is None or tv is None:
+                return False
+            seen = seen or cast.app_id == RECEIVER
+            if seen and cast.app_id != RECEIVER:
+                if self._slides is slides:
+                    self._end()  # the TV is used for something else now: never take it back
+                return False
+            if seen and tv.fetched:
+                if slides.skip or (not slides.paused and shown >= slides.seconds):
+                    return True
+            elif time.monotonic() - began > 30:
+                self._fail(slides, NOT_REACHED)
+                return False
+            time.sleep(0.1)
+            shown += 0 if slides.paused else 0.1
+        return False
+
+    def _fail(self, slides: Slides, text: str) -> None:
+        with self._lock:
+            if self._slides is slides:
+                self._slides, self._phase, self._error = None, "failed", text
 
     def _show(self, turn: int, device_id: str, item: dict[str, Any], start: float | None) -> None:
         def current() -> bool:
@@ -383,7 +469,7 @@ class Caster:
         except Exception as exc:
             with self._lock:
                 if current():
-                    self._phase = "failed"
+                    self._slides, self._phase = None, "failed"
                     self._error = str(exc) if isinstance(exc, Problem) else f"Casting did not work: {exc}"
 
     def _connect(self, device_id: str) -> None:
@@ -404,10 +490,21 @@ class Caster:
         if command == "stop":
             self._end(quit_app=True)
             return
+        number = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        slides = self._slides
+        if slides and command in ("play", "pause", "next", "pace"):
+            if command == "next":
+                slides.skip = True
+            elif command != "pace":
+                slides.paused = command == "pause"
+            elif number is not None and 3 <= number <= 3600:
+                slides.seconds = number
+            else:
+                raise Problem("That did not work.")
+            return
         cast = self._cast
         if cast is None or self._phase != "on":
             raise Problem("Nothing is being cast.")
-        number = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
         try:
             if command == "play":
                 cast.media_controller.play()
@@ -427,7 +524,7 @@ class Caster:
     def _end(self, quit_app: bool = False) -> None:
         with self._lock:
             self._turn += 1
-            self._phase, self._item, self._device, self._error = "off", None, None, ""
+            self._phase, self._item, self._device, self._slides, self._error = "off", None, None, None, ""
         with self._work:
             if quit_app and self._cast is not None and self._cast.app_id == RECEIVER:
                 try:
