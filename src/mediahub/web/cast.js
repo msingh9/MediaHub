@@ -62,6 +62,7 @@ function drawCast() {
   $("cast").disabled = $("cast").textContent === "On the TV";
   $("casting").hidden = !onTv;
   document.body.classList.toggle("on-tv", !!onTv);
+  $("tv").textContent = onTv?.device ? `On ${onTv.device.name}` : "TV";
   if (!onTv) return;
   const { phase, share, device, error, media } = onTv, name = device?.name || "the TV";
   const video = phase === "on" && onTv.item?.kind === "video" && media;
@@ -94,6 +95,47 @@ async function steer(command, value) {
   if (mine === asked) pollCast();
 }
 
+/* The TV button in the header: what each TV shows, and a way to end it, whoever started it. */
+async function drawScreens() {
+  const box = $("screens");
+  box.replaceChildren(el("p", { textContent: "Asking your TVs…" }));
+  let screens, problem = "";
+  try {
+    ({ screens } = await getJson("/api/cast?screens=1"));
+    if (!screens) {  // the server was started before it could do this
+      screens = onTv?.device ? [{ ...onTv.device, running: "MediaHub" }] : [];
+      problem = "MediaHub is not casting right now. To see what else your TVs show, MediaHub must be restarted first.";
+    }
+  } catch (error) { problem = "The TVs could not be reached. Is the MediaHub server running?"; }
+  if (box.hidden) return;
+  const again = el("button", { type: "button", className: "more", textContent: "Look again", onclick: drawScreens });
+  if (!screens?.length) {
+    box.replaceChildren(el("p", { textContent: problem || "No Chromecast found. It must be on and on the same Wi-Fi as this Mac." }), again);
+    return;
+  }
+  box.replaceChildren(...screens.map((tv) => {
+    const text = tv.running == null ? "Does not answer" : tv.running ? `Showing: ${tv.running}` : "Nothing is being cast";
+    const row = el("div", { className: "tv" }, el("p", {}, el("b", { textContent: tv.name }), el("br"), text));
+    if (tv.running) row.append(el("button", { type: "button", textContent: "Disconnect", onclick: async (event) => {
+      event.target.disabled = true;
+      event.target.textContent = "Disconnecting…";
+      const ours = onTv?.device?.id === tv.id;
+      if (ours) { asked++; clearTimeout(castTimer); follow = false; onTv = null; drawCast(); }
+      try {
+        await act(ours ? { do: "cast_control", command: "stop" } : { do: "release_tv", device: tv.id });
+        drawScreens();
+      } catch (error) { row.firstChild.lastChild.textContent = error.message; event.target.disabled = false; event.target.textContent = "Disconnect"; }
+    } }));
+    return row;
+  }), again);
+}
+
+function openScreens(open) {
+  $("screens").hidden = !open;
+  $("tv").setAttribute("aria-expanded", String(open));
+  if (open) drawScreens();
+}
+
 async function chooseTv() {
   const box = $("tvs"), item = current();
   box.hidden = false;
@@ -112,6 +154,9 @@ async function chooseTv() {
   box.querySelector("button").focus();
 }
 
+document.getElementById("tv").onclick = () => openScreens($("screens").hidden);
+addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("screens").hidden) { openScreens(false); $("tv").focus(); } });
+document.addEventListener("click", (event) => { if (!$("screens").hidden && event.target.isConnected && !event.target.closest("#screens, #tv")) openScreens(false); });
 document.getElementById("cast").onclick = () => {
   if (onTv?.device) castNow(null, current());
   else if ($("tvs").hidden) chooseTv();

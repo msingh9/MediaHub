@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from http.server import ThreadingHTTPServer
 from typing import Any
@@ -28,6 +29,7 @@ from mediahub.people import Problem
 from mediahub.sending import Sender
 
 RECEIVER = "CC1AD845"            # Google's default media player on every Chromecast
+IDLE = (None, "", "E8C28D3C")     # no app, or the screen saver
 CACHE_BYTES = 5 * 1024**3        # converted files kept under data/cast
 NO_TV = "No Chromecast answered. Is it on, and on the same Wi-Fi as this Mac?"
 NOT_REACHED = ("The TV could not fetch the file from this Mac. Check that both are on the same Wi-Fi, and that the macOS "
@@ -261,6 +263,8 @@ class Caster:
 
     def __init__(self, data_dir: pathlib.Path, chromecasts: Any = None) -> None:
         self._folder = pathlib.Path(data_dir) / "cast"
+        for left in self._folder.glob("*.part"):  # from a run that was cut off
+            left.unlink(missing_ok=True)
         self._chromecasts = chromecasts or Chromecasts()
         self._lock = threading.Lock()       # the fields below
         self._work = threading.Lock()       # one background cast at a time
@@ -298,6 +302,41 @@ class Caster:
         elif tv and not tv.fetched and time.monotonic() - loaded > 15:
             answer["error"] = NOT_REACHED
         return answer | {"media": playing}
+
+    def screens(self) -> list[dict[str, Any]]:
+        """Every TV and what runs on it, also when something else started it. None: the TV does not answer."""
+        def look(device: dict[str, str]) -> dict[str, Any]:
+            if self._device and self._device["id"] == device["id"]:
+                return device | {"running": "MediaHub"}
+            try:
+                tv = self._chromecasts.connect(device["id"])
+            except Exception:
+                return device | {"running": None}
+            try:
+                running = "" if tv.app_id in IDLE else "A photo or video" if tv.app_id == RECEIVER else tv.app_display_name or "Another app"
+                return device | {"running": running}
+            finally:
+                tv.disconnect(timeout=2)
+
+        devices = self._chromecasts.find(8)
+        with ThreadPoolExecutor(8) as pool:
+            return list(pool.map(look, devices))
+
+    def release(self, device_id: Any) -> None:
+        """End whatever runs on a TV, also when something else started it."""
+        if not isinstance(device_id, str):
+            raise Problem("Choose a TV first.")
+        if self._device and self._device["id"] == device_id:
+            self._end(quit_app=True)
+            return
+        tv = self._chromecasts.connect(device_id)
+        try:
+            if tv.app_id not in IDLE:
+                tv.quit_app(timeout=8)
+        except Exception:
+            raise Problem("The TV did not answer.") from None
+        finally:
+            tv.disconnect(timeout=2)
 
     def cast(self, device_id: Any, item: dict[str, Any], at: Any = None) -> None:
         """Show an item. Without a device, on the connected one."""

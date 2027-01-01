@@ -503,7 +503,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: port {port} is already in use", file=sys.stderr)
             return 1
         print(f"Open http://127.0.0.1:{port} in your browser. Press Ctrl+C to stop.", flush=True)
-        signal.signal(signal.SIGTERM, signal.default_int_handler)
+
+        def leave(*_: object) -> None:
+            # Started through uv, this process gets the signal twice. The second one must not cut off the clean-up below.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, leave)
+        signal.signal(signal.SIGINT, leave)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

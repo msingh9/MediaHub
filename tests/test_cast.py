@@ -185,3 +185,32 @@ def test_a_broken_file_is_reported(tmp_path, caster):
     path.write_bytes(b"not a video")
     caster.cast("tv1", {"id": 3, "kind": "video", "key": "3", "title": "", "path": path})
     assert until_shown(caster, "failed")["error"] == "This video can't be read."
+
+
+def test_a_tv_left_running_can_be_released(caster):
+    """After a restart MediaHub has forgotten the cast, but the TV still shows it."""
+    tv = caster._chromecasts.tv
+    assert caster.status()["phase"] == "off"
+    assert [s["running"] for s in caster.screens()] == ["A photo or video"]
+    caster.release("tv1")
+    assert tv.left
+    tv.app_id, tv.left = None, False
+    assert [s["running"] for s in caster.screens()] == [""]
+    caster.release("tv1")
+    assert not tv.left  # nothing to end
+
+
+def test_release_ends_the_current_cast(tmp_path, caster):
+    caster.cast("tv1", photo(tmp_path))
+    until_shown(caster)
+    assert caster.screens()[0]["running"] == "MediaHub"
+    caster.release("tv1")
+    assert caster._chromecasts.tv.left and caster.status()["phase"] == "off" and caster._tv is None
+
+
+def test_leftovers_of_a_cut_off_run_are_removed(tmp_path):
+    (tmp_path / "cast").mkdir()
+    (tmp_path / "cast" / "x.part").write_bytes(b"x")
+    (tmp_path / "cast" / "x.mp4").write_bytes(b"x")
+    cast.Caster(tmp_path, Tvs())
+    assert [f.name for f in (tmp_path / "cast").iterdir()] == ["x.mp4"]

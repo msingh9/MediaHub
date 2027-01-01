@@ -165,7 +165,7 @@ class _Handler(Sender):
                     folders.remove(conn, str(ask.get("path")))
                 elif what == "cast":
                     item = cast_item(conn, ask.get("item"))
-                elif what not in ("cast_control", "choose_folder", "find_faces", "stop"):
+                elif what not in ("cast_control", "release_tv", "choose_folder", "find_faces", "stop"):
                     self._json(400, {"error": "bad request"})
                     return
                 counts = progress(conn)
@@ -173,6 +173,8 @@ class _Handler(Sender):
                 self.server.caster.cast(ask.get("device"), item, ask.get("at"))
             elif what == "cast_control":
                 self.server.caster.control(ask.get("command"), ask.get("value"))
+            elif what == "release_tv":
+                self.server.caster.release(ask.get("device"))
             elif what == "choose_folder":
                 answer["path"] = folders.choose()
             elif what in ("add_folder", "scan_folder"):
@@ -233,7 +235,8 @@ class _Handler(Sender):
                 answer = {"folders": folders.listed(conn), "progress": progress(conn), "job": self.server.jobs.status(),
                           "faces_installed": faces.installed(self.server.data_dir)}
             elif area == "api/cast" and number is None:
-                answer = self.server.caster.status(look=query.get("look") == "1")
+                caster = self.server.caster
+                answer = {"screens": caster.screens()} if query.get("screens") == "1" else caster.status(look=query.get("look") == "1")
             elif area == "face" and number and frame is None:
                 picture = face_crop(conn, self.server.data_dir, int(number))
                 if picture:

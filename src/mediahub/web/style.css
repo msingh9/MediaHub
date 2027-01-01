@@ -28,8 +28,8 @@ h1 { margin: 0; font-size: 17px; }
 .choice button { padding: 7px 14px; border: 0; background: none; }
 .choice button:focus-visible { outline-offset: -3px; }
 .choice button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-#ask, #unset, #unperson { padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: none; }
-#ask[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#ask, #tv, #unset, #unperson { padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: none; }
+#ask[aria-expanded="true"], #tv[aria-expanded="true"], body.on-tv #tv { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 #unset, #unperson { border-color: var(--accent); color: var(--accent); }
 #total { margin: 0 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 
@@ -150,6 +150,13 @@ html:has(#viewer[open]) { overflow: hidden; }
 #tvs { position: absolute; right: 344px; top: 54px; width: 300px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
 #tvs p { margin: 0; color: var(--muted); }
 #tvs button { display: block; width: 100%; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: left; overflow-wrap: anywhere; }
+#screens { position: absolute; right: 20px; top: 100%; width: 360px; max-width: calc(100vw - 40px); margin-top: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 4px 20px rgb(0 0 0 / .25); }
+#screens p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+#screens .tv { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#screens .tv + .tv { margin-top: 12px; }
+#screens b { color: var(--text); }
+#screens button { flex: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; }
+#screens .more { margin-top: 12px; }
 #casting { position: fixed; z-index: 3; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 4px 20px rgb(0 0 0 / .25); }
 #cast-text { flex: 1 1 200px; max-width: 420px; overflow-wrap: anywhere; }
 #casting button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; }

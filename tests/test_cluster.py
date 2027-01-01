@@ -462,7 +462,7 @@ def test_run_cluster_empty_no_vectors(tmp_path: pathlib.Path):
         assert c.execute("SELECT COUNT(*) FROM cluster_members").fetchone()[0] == 0
 
 
-def test_cli_cluster_command(tmp_path: pathlib.Path):
+def test_cli_cluster_command(tmp_path: pathlib.Path, monkeypatch):
     """main(['cluster']) returns 0 with a valid database."""
     # Create a minimal mediahub.toml
     (tmp_path / "mediahub.toml").write_text(
@@ -489,6 +489,7 @@ def test_cli_cluster_command(tmp_path: pathlib.Path):
     )
     conn.commit()
     conn.close()
-    # Run the cluster command
+    # Run the cluster command here, never on the real library
+    monkeypatch.chdir(tmp_path)
     result = main(["cluster"])
     assert result == 0
