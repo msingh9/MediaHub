@@ -42,6 +42,7 @@ async function loadGraph(signal) {
   document.body.classList.add("graph");
   $("graph").hidden = false;
   $("groups").hidden = true;
+  chosenPerson(data);
   $("total").textContent = total(data.total) + (nodes.length < data.total ? `, ${nodes.length.toLocaleString()} drawn` : "");
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (let i = 0; i < (calm ? 400 : 60) && graph.heat > 0; i++) settle();

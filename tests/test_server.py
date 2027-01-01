@@ -414,3 +414,82 @@ def test_graph_gives_200(server):
     srv, port, tmp = server
     status, _ = _get(port, "/api/graph?q=&kind=")
     assert status == 200
+
+
+# ---------------------------------------------------------------------------
+# Item 9: People, Folders, and API tests
+# ---------------------------------------------------------------------------
+
+
+def _post_action(port, body, origin=None):
+    """POST to /api/action."""
+    headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+    if origin:
+        headers["Origin"] = origin
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/api/action", body=body, headers=headers)
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, data
+
+
+def test_action_name_works(server):
+    """/api/action with do='name' and a valid name returns 200."""
+    srv, port, tmp = server
+    # First add a face to the DB so give_name has something to work with
+    c = sqlite3.connect(str(tmp / "mediahub.db"))
+    c.execute("INSERT INTO faces (asset_id, frame, x, y, w, h, size_px, score, vector) VALUES (1, 0, 0, 0, 0.1, 0.1, 30, 0.9, ?)", (b'\x00' * 512,))
+    c.commit()
+    c.close()
+    body = json.dumps({"do": "name", "name": "TestPerson", "faces": [1]}).encode()
+    status, _ = _post_action(port, body)
+    assert status == 200
+
+
+def test_action_unknown_do_400(server):
+    """An unknown do value on /api/action gives 400."""
+    srv, port, tmp = server
+    body = json.dumps({"do": "unknown_thing"}).encode()
+    status, _ = _post_action(port, body)
+    assert status == 400
+
+
+def test_action_foreign_origin_403(server):
+    """A foreign Origin on /api/action gives 403."""
+    srv, port, tmp = server
+    body = json.dumps({"do": "name"}).encode()
+    status, _ = _post_action(port, body, origin="http://evil.com")
+    assert status == 403
+
+
+def test_api_people_empty(server):
+    """/api/people returns 200 even with no people."""
+    srv, port, tmp = server
+    status, body = _get(port, "/api/people")
+    assert status == 200
+    data = json.loads(body)
+    assert "people" in data
+
+
+def test_api_people_with_person(server):
+    """/api/people/1 returns person detail or 404."""
+    srv, port, tmp = server
+    status, _ = _get(port, "/api/people/1")
+    assert status in (200, 404)
+
+
+def test_api_status(server):
+    """/api/status returns 200 with progress info."""
+    srv, port, tmp = server
+    status, body = _get(port, "/api/status")
+    assert status == 200
+    data = json.loads(body)
+    assert "progress" in data
+
+
+def test_face_1_returns_200_or_404(server):
+    """/face/1 returns 200 if face exists, 404 otherwise."""
+    srv, port, tmp = server
+    status, _ = _get(port, "/face/1")
+    assert status in (200, 404)

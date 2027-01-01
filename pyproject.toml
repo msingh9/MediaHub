@@ -5,6 +5,7 @@ description = "Find and ingest media: build a SQLite database of photos and vide
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.6.0",
+    "opencv-python-headless>=5.1.0.95",
     "pillow",
     "pillow-heif",
     "scikit-learn",

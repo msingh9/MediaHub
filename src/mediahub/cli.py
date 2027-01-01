@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import signal
 import sqlite3
 import sys
 
@@ -14,6 +15,8 @@ from mediahub.embed import run_embed, GemmaEmbedder
 from mediahub.describe import run_describe, OllamaUnavailable
 from mediahub.cluster import run_cluster
 from mediahub.db import connection, init_db
+from mediahub.faces import FaceFinder, install as install_faces, installed as faces_installed, run_faces
+from mediahub.folders import scanned
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -53,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     cluster_parser.add_argument("--count", type=int, default=None,
                                 help="Override number of groups")
 
+    # faces
+    faces_parser = subparsers.add_parser("faces", help="Find faces and match them to the names you gave")
+    faces_parser.add_argument("--install", action="store_true", help="Download the face models (39 MB) if they are missing")
+
     # serve
     serve_parser = subparsers.add_parser("serve", help="Start local HTTP server")
     serve_parser.add_argument("--port", type=int, default=8765,
@@ -84,12 +91,15 @@ def main(argv: list[str] | None = None) -> int:
             print("Scan errors:")
             for path, err in result.errors:
                 print(f"  {path}: {err}")
-        if result.scan_failed:
-            print("Warning: scan failed (root unreadable or directory error)")
+        if result.scan_failed and not result.photos + result.videos:
+            print(f"Error: nothing could be read in {root}: {result.errors[0][1] if result.errors else 'unknown reason'}")
             return 1
+        if result.scan_failed:
+            print("Warning: some folders or files could not be read. The others are used.")
+        with connection(db_path) as conn:
+            scanned(conn, root.resolve())
 
-        # Run prepare if scan succeeded
-        if not result.scan_failed:
+        if result is not None:
             print(f"\nPreparing up to {limit} assets...")
             try:
                 with connection(db_path) as conn:
@@ -121,6 +131,17 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 print("\nEmbed interrupted.", file=sys.stderr)
                 return 1
+
+            # Find faces before the slow descriptions
+            if faces_installed(data_dir):
+                print("\nFinding faces...")
+                try:
+                    with connection(db_path) as conn:
+                        done, failed = run_faces(conn, data_dir, limit, FaceFinder)
+                    print(f"Faces: {done} items, errors: {failed}")
+                except KeyboardInterrupt:
+                    print("\nFaces interrupted.", file=sys.stderr)
+                    return 1
 
             # Run describe after embed
             print(f"\nDescribing up to {limit} assets...")
@@ -431,6 +452,29 @@ def main(argv: list[str] | None = None) -> int:
 
         return 0
 
+    elif args.command == "faces":
+        root = pathlib.Path.cwd()
+        try:
+            data_dir = root / load(root).data_dir
+            db_path = data_dir / "mediahub.db"
+            if not db_path.is_file():
+                raise RuntimeError(f"{db_path} not found")
+            if args.install:
+                install_faces(data_dir)
+            if not faces_installed(data_dir):
+                raise RuntimeError("the face models are missing. Run: mediahub faces --install")
+            init_db(db_path)
+            with connection(db_path) as conn:
+                done, failed = run_faces(conn, data_dir, None, FaceFinder)
+            print(f"Faces: {done} items, errors: {failed}")
+        except (RuntimeError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("\nFaces interrupted.", file=sys.stderr)
+            return 1
+        return 0
+
     elif args.command == "serve":
         try:
             port = args.port
@@ -450,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {db_path} not found", file=sys.stderr)
             return 1
 
+        init_db(db_path)
         from mediahub.assistant import Assistant
         from mediahub.server import make_server
         try:
@@ -458,11 +503,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: port {port} is already in use", file=sys.stderr)
             return 1
         print(f"Open http://127.0.0.1:{port} in your browser. Press Ctrl+C to stop.", flush=True)
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
+            server.jobs.stop()
             server.server_close()
         return 0
 

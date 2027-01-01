@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from mediahub.people import refresh_search
 from mediahub.stages import assets_needing, mark_done, mark_error
 
 PROMPT_VERSION = 1
@@ -236,8 +237,6 @@ def describe_asset(
         except Exception:
             raise
 
-    tags_str = " ".join(result["tags"])
-
     # Store in descriptions table
     conn.execute(
         """INSERT OR REPLACE INTO descriptions
@@ -254,16 +253,7 @@ def describe_asset(
         ),
     )
 
-    # Update search FTS table
-    conn.execute(
-        "DELETE FROM search WHERE search.rowid = ?",
-        (asset_id,),
-    )
-    conn.execute(
-        "INSERT INTO search (rowid, caption, tags, visible_text) "
-        "VALUES (?, ?, ?, ?)",
-        (asset_id, result["caption"], tags_str, result["visible_text"]),
-    )
+    refresh_search(conn, [asset_id])
 
 
 def _utc_now() -> str:

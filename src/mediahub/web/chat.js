@@ -52,7 +52,7 @@ async function ask(text) {
   try {
     const response = await fetch("/api/chat", {
       method: "POST", signal: mine.signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, conversation, q: state.q.trim(), kind: state.kind, set: state.set }),
+      body: JSON.stringify({ text, conversation, q: state.q.trim(), kind: state.kind, set: state.set, person: state.view === "people" ? "" : state.person }),
     });
     if (!response.ok) throw new Error("status " + response.status);
     for await (const event of lines(response)) {
@@ -62,7 +62,7 @@ async function ask(text) {
         rows.get(event.id).textContent = event.text;
         $("talk").scrollTop = $("talk").scrollHeight;
       } else if (event.type === "show") {
-        change({ q: "", kind: "", set: event.set }, true);
+        change({ q: "", kind: "", person: "", set: event.set }, true);
       } else {
         ended = true;
         if (event.type === "answer") conversation = event.conversation;

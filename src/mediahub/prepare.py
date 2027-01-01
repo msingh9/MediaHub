@@ -438,7 +438,7 @@ def save_result(
         )
 
     conn.execute(
-        "DELETE FROM stage_status WHERE asset_id = ? AND stage IN ('embed', 'describe')",
+        "DELETE FROM stage_status WHERE asset_id = ? AND stage IN ('embed', 'describe', 'faces')",
         (asset_id,),
     )
 

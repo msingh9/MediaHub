@@ -2,7 +2,7 @@
 
 const FIRST = 12;
 const $ = (id) => document.getElementById(id);
-const state = { q: "", kind: "", set: "", view: "" };
+const state = { q: "", kind: "", set: "", person: "", view: "" };
 let request = new AbortController();
 
 function el(tag, props = {}, ...children) {
@@ -18,12 +18,13 @@ function readAddress() {
   state.q = params.get("q") || "";
   state.kind = ["photo", "video"].includes(params.get("kind")) ? params.get("kind") : "";
   state.set = params.get("set") || "";
-  state.view = params.get("view") === "graph" ? "graph" : "";
+  state.view = ["graph", "people", "folders"].includes(params.get("view")) ? params.get("view") : "";
+  state.person = /^\d+$/.test(params.get("person") || "") ? params.get("person") : "";
 }
 
 function query(extra = {}) {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries({ q: state.q.trim(), kind: state.kind, set: state.set, ...extra })) {
+  for (const [key, value] of Object.entries({ q: state.q.trim(), kind: state.kind, set: state.set, person: state.person, ...extra })) {
     if (value) params.set(key, value);
   }
   const text = params.toString();
@@ -32,9 +33,21 @@ function query(extra = {}) {
 
 function change(update, newStep) {
   clearTimeout(typing);
+  // Filters belong to the pictures, so they lead back to them.
+  if (!("view" in update) && ["people", "folders"].includes(state.view)) update = { person: "", ...update, view: "" };
   Object.assign(state, update);
   history[newStep ? "pushState" : "replaceState"](null, "", "/" + query({ view: state.view }));
   load();
+}
+
+async function act(body) {
+  let response;
+  try {
+    response = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (error) { throw new Error("The MediaHub server does not answer. Is it still running?"); }
+  const answer = await response.json();
+  if (!response.ok) throw new Error(response.status === 409 ? answer.error : "That did not work.");
+  return answer;
 }
 
 async function getJson(address, signal) {
@@ -56,16 +69,26 @@ async function load() {
   for (const button of $("views").children) {
     button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
   }
-  $("unset").hidden = !state.set;
+  const pictures = !["people", "folders"].includes(state.view);
+  $("unset").hidden = !state.set || !pictures;
+  $("unperson").hidden = true;
+  $("kinds").hidden = !pictures;
   try {
+    if (!pictures) {
+      hideGraph();
+      $("total").textContent = "";
+      await (state.view === "people" ? loadPeople(signal) : loadFolders(signal));
+      return;
+    }
     if (state.view === "graph" && await loadGraph(signal)) return;
     const data = await getJson("/api/clusters" + query(), signal);
     if (signal.aborted) return;
     hideGraph();
+    chosenPerson(data);
     $("total").textContent = total(data.total);
     if (data.clusters.length) $("groups").replaceChildren(...data.clusters.map((group) => section(group, signal)));
-    else if (state.q.trim()) message("Nothing matches.", "Clear search", () => change({ q: "" }, true));
-    else message(state.kind ? "Nothing of this kind yet." : "No media yet. Run mediahub ingest first.");
+    else if (state.q.trim() || state.set || state.person) message("Nothing matches.", "Clear search", () => change({ q: "", set: "", person: "" }, true));
+    else message(state.kind ? "Nothing of this kind yet." : "No photos or videos yet.", "Add a folder", () => change({ view: "folders" }, true));
   } catch (error) {
     if (signal.aborted) return;
     if (error.status === 410) { change({ set: "" }, false); return; }
@@ -75,9 +98,14 @@ async function load() {
   }
 }
 
+function chosenPerson(data) {
+  $("unperson").hidden = !state.person;
+  $("unperson").textContent = `${data.person || "Unknown person"} ×`;
+}
+
 function total(count) {
   const number = count.toLocaleString();
-  return state.q.trim() || state.set ? `${number} found` : `${number} ${count === 1 ? "item" : "items"}`;
+  return state.q.trim() || state.set || state.person ? `${number} found` : `${number} ${count === 1 ? "item" : "items"}`;
 }
 
 function message(text, label, action) {
@@ -231,9 +259,9 @@ function details(d) {
   }
   const tags = el("div", { className: "tags" }, ...d.tags.map((tag) => el("button", {
     type: "button", textContent: tag,
-    onclick: () => { $("viewer").close(); change({ q: tag, set: "" }, true); scrollTo(0, 0); },
+    onclick: () => { $("viewer").close(); change({ q: tag, set: "", person: "" }, true); scrollTo(0, 0); },
   })));
-  $("details").replaceChildren(el("p", { textContent: d.caption || "No description yet." }), tags, list);
+  $("details").replaceChildren(el("p", { textContent: d.caption || "No description yet." }), tags, peopleIn(d), list);
 }
 
 async function move(step) {
@@ -251,7 +279,7 @@ $("next").onclick = () => move(1);
 $("close").onclick = () => $("viewer").close();
 $("viewer").addEventListener("close", () => { shown = null; clearStage(); });
 $("viewer").addEventListener("keydown", (event) => {
-  if (event.target.tagName === "VIDEO" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (["VIDEO", "INPUT"].includes(event.target.tagName) || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === "ArrowLeft") move(-1);
   else if (event.key === "ArrowRight") move(1);
   else return;
@@ -269,8 +297,12 @@ for (const button of $("kinds").children) {
   button.onclick = () => { if (button.dataset.kind !== state.kind) change({ kind: button.dataset.kind }, true); };
 }
 for (const button of $("views").children) {
-  button.onclick = () => { if (button.dataset.view !== state.view) change({ view: button.dataset.view }, true); };
+  button.onclick = () => { if (button.dataset.view !== state.view || state.view === "people" && state.person) {
+    const both = (view) => ["people", "folders"].includes(view);
+    change({ view: button.dataset.view, ...(both(button.dataset.view) || both(state.view) ? { person: "" } : {}) }, true);
+  } };
 }
+$("unperson").onclick = () => change({ person: "" }, true);
 $("unset").onclick = () => change({ set: "" }, true);
 addEventListener("popstate", () => { $("viewer").close(); readAddress(); load(); });
 

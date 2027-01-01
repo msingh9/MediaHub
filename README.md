@@ -60,6 +60,27 @@ The Ask panel lets you search your media library conversationally. It uses the l
 Ollama model to pick keyword and meaning searches, narrow results, and show sets —
 everything runs on this Mac. No data leaves your machine.
 
+## People
+
+Name faces you see in your photos and videos. MediaHub detects faces, extracts
+a 128-number vector for each one, and lets you assign names. Once named, the
+system matches other faces automatically and groups similar unnamed faces. You
+can rename, reject, or forget a person at any time. Names appear in search
+results so you can find every photo containing a specific person.
+
+## Folders
+
+Add folders to scan for new media. MediaHub tracks which folders are listed and
+only reads them — it never modifies your files. You can scan a folder again to
+pick up new or changed files, or remove a folder from the list.
+
+## Face recognition
+
+Run `uv run mediahub faces --install` to download the face detection and
+recognition models (~39 MB). After that, `uv run mediahub faces` scans all
+items for faces and assigns names. The server also exposes `/api/people`,
+`/api/status`, and `/face/1` for the web page.
+
 ## When Ollama stops answering
 
 If Ollama becomes unavailable the describe stage raises a `RuntimeError` and

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 import pathlib
 import sqlite3
 from typing import Any
+
+from PIL import Image
+
+from mediahub.people import faces_in
 
 
 def fts_query(q: str) -> str | None:
@@ -121,6 +126,7 @@ def asset_detail(
         "path": row[13],
         "name": pathlib.Path(row[13]).name,
         "frames": frames,
+        "faces": faces_in(conn, asset_id),
     }
 
 
@@ -154,3 +160,21 @@ def media_path(
         if full.is_file():
             return str(full)
     return None
+
+
+def face_crop(conn: sqlite3.Connection, data_dir: pathlib.Path, face_id: int) -> bytes | None:
+    """A small square JPEG around one face, cut from the preview."""
+    row = conn.execute("SELECT f.x, f.y, f.w, f.h, p.path FROM faces f JOIN previews p ON p.asset_id = f.asset_id AND p.frame = f.frame "
+                       "WHERE f.id = ?", (face_id,)).fetchone()
+    if row is None or not (data_dir / row[4]).is_file():
+        return None
+    with Image.open(data_dir / row[4]) as image:
+        x, y, w, h = row[0] * image.width, row[1] * image.height, row[2] * image.width, row[3] * image.height
+        half = min(max(w, h) * 0.75, image.width / 2, image.height / 2)
+        cx = min(max(x + w / 2, half), image.width - half)
+        cy = min(max(y + h / 2, half), image.height - half)
+        crop = image.convert("RGB").crop((int(cx - half), int(cy - half), int(cx + half), int(cy + half)))
+    crop.thumbnail((240, 240))
+    output = io.BytesIO()
+    crop.save(output, format="JPEG", quality=85)
+    return output.getvalue()

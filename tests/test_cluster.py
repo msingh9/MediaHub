@@ -199,7 +199,7 @@ def test_migration_preserves_asset(tmp_path: pathlib.Path):
     init_db(db)
     with connection(db) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert version == 2
+        assert version == 3
         asset = conn.execute("SELECT id FROM assets WHERE id = 1").fetchone()
         assert asset is not None
         assert asset[0] == 1

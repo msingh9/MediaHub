@@ -6,7 +6,7 @@ import pathlib
 import sqlite3
 from contextlib import contextmanager
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """\
 CREATE TABLE IF NOT EXISTS assets (
@@ -71,13 +71,13 @@ CREATE TABLE IF NOT EXISTS descriptions (
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
-    caption, tags, visible_text,
+    caption, tags, visible_text, people,
     tokenize = 'porter unicode61'
 );
 
 CREATE TABLE IF NOT EXISTS stage_status (
     asset_id INTEGER NOT NULL REFERENCES assets(id),
-    stage TEXT NOT NULL CHECK (stage IN ('prepare', 'embed', 'describe')),
+    stage TEXT NOT NULL CHECK (stage IN ('prepare', 'embed', 'describe', 'faces')),
     status TEXT NOT NULL CHECK (status IN ('done', 'error')),
     version TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 1,
@@ -98,6 +98,40 @@ CREATE TABLE IF NOT EXISTS cluster_members (
     position INTEGER NOT NULL             -- 0 is closest to the average
 );
 CREATE INDEX IF NOT EXISTS cluster_members_cluster ON cluster_members(cluster_id, position);
+
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id INTEGER NOT NULL REFERENCES assets(id),
+    frame INTEGER NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,  -- shares of the preview
+    size_px INTEGER NOT NULL,
+    score REAL NOT NULL,
+    vector BLOB NOT NULL,
+    person_id INTEGER REFERENCES people(id),
+    source TEXT CHECK (source IN ('user', 'auto')),    -- who gave the name
+    ignored INTEGER NOT NULL DEFAULT 0,
+    group_id INTEGER                                   -- unnamed faces that look alike
+);
+CREATE INDEX IF NOT EXISTS faces_asset ON faces(asset_id);
+CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
+
+CREATE TABLE IF NOT EXISTS face_rejections (             -- "this is not that person"
+    face_id INTEGER NOT NULL,
+    person_id INTEGER NOT NULL,
+    PRIMARY KEY (face_id, person_id)
+);
+
+CREATE TABLE IF NOT EXISTS folders (
+    path TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL,
+    last_scan_at TEXT
+);
 """
 
 
@@ -118,19 +152,41 @@ def connection(db_path: pathlib.Path):
 
 
 def init_db(db_path: pathlib.Path) -> None:
-    """Create the schema if it does not exist; migrate from phase 1."""
-    conn = sqlite3.connect(str(db_path))
+    """Create the schema, or bring an older database up to date. A copy of the old one is kept."""
+    conn = sqlite3.connect(str(db_path), timeout=30)
     try:
         existing = conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing == 1:
-            conn.executescript(_SCHEMA)
-            conn.execute("PRAGMA user_version = 2")
-        else:
-            conn.executescript(_SCHEMA)
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        if existing == SCHEMA_VERSION:
+            return
+        if existing:
+            copy = sqlite3.connect(str(db_path.with_name(f"{db_path.stem}-before-v{SCHEMA_VERSION}.db")))
+            with copy:
+                conn.backup(copy)
+            copy.close()
+        conn.executescript(_SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
+        if "people" not in [row[1] for row in conn.execute("PRAGMA table_info(search)")]:
+            rows = conn.execute("SELECT rowid, caption, tags, visible_text FROM search").fetchall()
+            conn.execute("DROP TABLE search")
+            conn.execute(_statement("CREATE VIRTUAL TABLE IF NOT EXISTS search"))
+            conn.executemany("INSERT INTO search (rowid, caption, tags, visible_text, people) VALUES (?, ?, ?, ?, '')", rows)
+        if "'faces'" not in conn.execute("SELECT sql FROM sqlite_master WHERE name = 'stage_status'").fetchone()[0]:
+            conn.execute("ALTER TABLE stage_status RENAME TO old_stage_status")
+            conn.execute(_statement("CREATE TABLE IF NOT EXISTS stage_status"))
+            columns = "asset_id, stage, status, version, attempts, error, updated_at"
+            conn.execute(f"INSERT INTO stage_status ({columns}) SELECT {columns} FROM old_stage_status")
+            conn.execute("DROP TABLE old_stage_status")
+        conn.execute("INSERT OR IGNORE INTO folders (path, added_at, last_scan_at) SELECT root, min(last_seen_at), max(last_seen_at) FROM files GROUP BY root")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
     finally:
         conn.close()
+
+
+def _statement(start: str) -> str:
+    """One statement of the schema."""
+    begin = _SCHEMA.index(start)
+    return _SCHEMA[begin:_SCHEMA.index("\n);", begin) + 2]
 
 
 __all__ = ["SCHEMA_VERSION", "connection", "init_db"]

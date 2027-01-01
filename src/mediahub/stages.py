@@ -75,6 +75,16 @@ def assets_needing(
     return ids
 
 
+def progress(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many present items there are, and how many each stage has finished."""
+    present = "SELECT asset_id FROM files WHERE missing_since IS NULL"
+    counts = {"total": conn.execute(f"SELECT count(*) FROM assets WHERE id IN ({present})").fetchone()[0]}
+    for stage in ("prepare", "embed", "faces", "describe"):
+        counts[stage] = conn.execute(
+            f"SELECT count(*) FROM stage_status WHERE stage = ? AND status = 'done' AND asset_id IN ({present})", (stage,)).fetchone()[0]
+    return counts
+
+
 def mark_done(conn: sqlite3.Connection, asset_id: int, stage: str, version: str) -> None:
     """Mark *asset_id* as done for *stage* with the given *version*."""
     conn.execute(
