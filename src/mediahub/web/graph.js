@@ -225,7 +225,10 @@ function nodeAt({ x, y }) {
 /* A small picture, or a frame of the video, above the caption. Its space is kept while it loads. */
 function fillHint(hint, node) {
   const fits = Math.min(220 / (node.width || 4), 200 / (node.height || 3));
-  const picture = el("div", { className: "picture" }, el("img", { alt: "", src: `/preview/${node.id}/0`, onerror: () => picture.remove() }));
+  const picture = el("div", { className: "picture" }, el("img", { alt: "" }));
+  const img = picture.firstChild;
+  if (node.kind === "video") videoFrame(img, node.id);
+  else { img.onerror = () => picture.remove(); img.src = `/preview/${node.id}/0`; }
   picture.style.width = Math.round((node.width || 4) * fits) + "px";
   picture.style.height = Math.round((node.height || 3) * fits) + "px";
   if (node.kind === "video") picture.append(el("span", { className: "length", textContent: node.duration_s != null ? length(node.duration_s) : "Video" }));

@@ -131,13 +131,41 @@ function length(seconds) {
   return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 }
 
+/* Videos often begin black. This shows the first frame that is not dark, or the lightest one. */
+const lightest = new Map(); // video id -> frame
+const probe = el("canvas", { width: 8, height: 8 }).getContext("2d", { willReadFrequently: true });
+
+function videoFrame(img, id, chosen) {
+  let frame = lightest.get(id) || 0, best = { frame: 0, level: -1 };
+  const go = (next) => { frame = next; img.src = `/preview/${id}/${frame}`; };
+  const end = () => {
+    lightest.set(id, best.frame);
+    if (frame !== best.frame) go(best.frame);
+    chosen?.(img.src);
+  };
+  img.addEventListener("load", () => {
+    if (lightest.has(id)) { chosen?.(img.src); return; }
+    probe.drawImage(img, 0, 0, 8, 8);
+    const level = probe.getImageData(0, 0, 8, 8).data.reduce((sum, value, i) => sum + (i % 4 < 3 ? value : 0), 0) / 192;
+    if (level > best.level) best = { frame, level };
+    if (level >= 20) end();
+    else go(frame + 1);
+  });
+  img.addEventListener("error", () => { if (frame && !lightest.has(id)) end(); });
+  go(frame);
+  return img;
+}
+
 function tile(group, index) {
   const item = group.items[index];
   const ratio = item.width && item.height ? item.width / item.height : 1;
   const button = el("button", { type: "button", className: "tile", onclick: () => openViewer(group, index) });
   button.style.setProperty("--ratio", Math.min(Math.max(ratio, 0.5), 2.4).toFixed(3));
   const alt = item.caption || (item.kind === "video" ? "Video" : "Photo");
-  button.append(el("img", { loading: "lazy", decoding: "async", alt, src: `/preview/${item.id}/0` }));
+  const img = el("img", { loading: "lazy", decoding: "async", alt });
+  if (item.kind === "video") videoFrame(img, item.id);
+  else img.src = `/preview/${item.id}/0`;
+  button.append(img);
   if (item.kind === "video" && item.duration_s != null) {
     button.append(el("span", { className: "length film", textContent: length(item.duration_s) }));
   }
@@ -251,7 +279,8 @@ async function show(group, index) {
   if (item.kind === "photo") {
     $("stage").append(el("img", { src: `/preview/${item.id}/0`, alt: item.caption || "Photo" }));
   } else {
-    const video = el("video", { controls: true, preload: "metadata", src: `/media/${item.id}` });
+    const video = el("video", { controls: true, preload: "metadata", poster: `/preview/${item.id}/${lightest.get(item.id) || 0}`, src: `/media/${item.id}` });
+    if (!lightest.has(item.id)) videoFrame(new Image(), item.id, (src) => { video.poster = src; });
     video.onerror = () => showFrames(here, item);
     video.onloadedmetadata = () => { if (!video.videoWidth) showFrames(here, item); };
     $("stage").append(video);
