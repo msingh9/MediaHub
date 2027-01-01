@@ -4,7 +4,7 @@ A private viewer for your own photos and videos. MediaHub scans the folders you 
 alike, lets you search them in plain words, and shows them on a Chromecast. The analysis runs on your own computer:
 your photos and their descriptions are not uploaded anywhere.
 
-![The Groups view, with a made-up library](docs/groups.png)
+![The Graph view, with a made-up library](docs/graph.png)
 
 - **Groups and graph:** similar pictures together, as rows or as a network you can zoom into
 - **Search and Ask:** keywords, or a conversation such as "videos at the beach", then "only the short ones"
