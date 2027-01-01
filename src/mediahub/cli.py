@@ -510,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
         finally:
             server.jobs.stop()
+            server.caster.close()
             server.server_close()
         return 0
 

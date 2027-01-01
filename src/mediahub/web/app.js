@@ -198,8 +198,10 @@ function section(group, signal) {
 let shown = null; // { group, index }
 
 function openViewer(group, index) {
+  follow = false;  // a newly opened item goes to the TV only after a press on Cast
   show(group, index);
   $("viewer").showModal();
+  castOpened();
 }
 
 function clearStage() {
@@ -223,6 +225,7 @@ async function show(group, index) {
     video.onloadedmetadata = () => { if (!video.videoWidth) showFrames(here, item); };
     $("stage").append(video);
   }
+  castMoved(item);
   try {
     const detail = await getJson(`/api/assets/${item.id}`);
     if (shown === here) details(detail);
@@ -277,7 +280,7 @@ async function move(step) {
 $("prev").onclick = () => move(-1);
 $("next").onclick = () => move(1);
 $("close").onclick = () => $("viewer").close();
-$("viewer").addEventListener("close", () => { shown = null; clearStage(); });
+$("viewer").addEventListener("close", () => { shown = null; clearStage(); castClosed(); });
 $("viewer").addEventListener("keydown", (event) => {
   if (["VIDEO", "INPUT"].includes(event.target.tagName) || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === "ArrowLeft") move(-1);

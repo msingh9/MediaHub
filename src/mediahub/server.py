@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 import json
-import mimetypes
-import os
 import pathlib
 import re
 import sqlite3
 import traceback
 import urllib.parse
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from typing import Any
 
 from mediahub import faces, folders, people
 from mediahub.assistant import MAX_TEXT, Assistant
 from mediahub.db import connection
 from mediahub.graph import build_graph
+from mediahub.cast import Caster, cast_item
 from mediahub.jobs import Jobs
 from mediahub.library import asset_detail, cluster_items, face_crop, list_clusters, matching_ids, media_path, preview_path
+from mediahub.sending import Sender, parse_range  # noqa: F401 (parse_range is used by the tests)
 from mediahub.settings import Settings
 from mediahub.stages import progress
 
@@ -29,6 +29,7 @@ _PAGES = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/graph.js": ("graph.js", "text/javascript; charset=utf-8"),
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
+    "/cast.js": ("cast.js", "text/javascript; charset=utf-8"),
     "/people.js": ("people.js", "text/javascript; charset=utf-8"),
     "/folders.js": ("folders.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -42,6 +43,7 @@ def make_server(data_dir: pathlib.Path, port: int, assistant: Assistant | None =
     server.data_dir = pathlib.Path(data_dir)
     server.assistant = assistant or Assistant(Settings())
     server.jobs = Jobs(server.data_dir)
+    server.caster = Caster(server.data_dir)
     return server
 
 
@@ -53,38 +55,7 @@ def _both(a: list[int] | None, b: list[int] | None) -> list[int] | None:
     return [i for i in a if i in keep]
 
 
-def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
-    """(first, last) for one byte range, None to send the whole file. ValueError means 416."""
-    match = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
-    if not match or match.groups() == ("", ""):
-        return None
-    first, last = match.groups()
-    if first == "":
-        start, end = max(size - int(last), 0), size - 1
-        if int(last) == 0:
-            raise ValueError
-    else:
-        start, end = int(first), min(int(last), size - 1) if last else size - 1
-        if last and int(last) < start:
-            return None
-    if start >= size:
-        raise ValueError
-    return start, end
-
-
-class _Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    timeout = 60
-
-    def handle(self):
-        try:
-            super().handle()
-        except ConnectionError:
-            pass
-
-    def log_message(self, fmt, *args):
-        pass
-
+class _Handler(Sender):
     def do_GET(self):
         self._sent = False
         port = self.server.server_address[1]
@@ -192,11 +163,17 @@ class _Handler(BaseHTTPRequestHandler):
                     folder = folders.check(ask.get("path"), data_dir)
                 elif what == "remove_folder":
                     folders.remove(conn, str(ask.get("path")))
-                elif what not in ("choose_folder", "find_faces", "stop"):
+                elif what == "cast":
+                    item = cast_item(conn, ask.get("item"))
+                elif what not in ("cast_control", "choose_folder", "find_faces", "stop"):
                     self._json(400, {"error": "bad request"})
                     return
                 counts = progress(conn)
-            if what == "choose_folder":
+            if what == "cast":
+                self.server.caster.cast(ask.get("device"), item, ask.get("at"))
+            elif what == "cast_control":
+                self.server.caster.control(ask.get("command"), ask.get("value"))
+            elif what == "choose_folder":
                 answer["path"] = folders.choose()
             elif what in ("add_folder", "scan_folder"):
                 jobs.add("ingest", str(folder))
@@ -220,7 +197,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._bytes(200, (_WEB / name).read_bytes(), content_type)
             return
         match = re.fullmatch(
-            r"/(api/clusters|api/graph|api/assets|api/people|api/status|face|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
+            r"/(api/clusters|api/graph|api/assets|api/people|api/status|api/cast|face|preview|media)(?:/([0-9]{1,15}))?(?:/([0-9]{1,6}))?", path)
         if not match:
             self._json(404, {"error": "not found"})
             return
@@ -255,6 +232,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif area == "api/status" and number is None:
                 answer = {"folders": folders.listed(conn), "progress": progress(conn), "job": self.server.jobs.status(),
                           "faces_installed": faces.installed(self.server.data_dir)}
+            elif area == "api/cast" and number is None:
+                answer = self.server.caster.status(look=query.get("look") == "1")
             elif area == "face" and number and frame is None:
                 picture = face_crop(conn, self.server.data_dir, int(number))
                 if picture:
@@ -278,49 +257,3 @@ class _Handler(BaseHTTPRequestHandler):
     def _open_db(self) -> sqlite3.Connection:
         path = urllib.parse.quote(str((self.server.data_dir / "mediahub.db").resolve()))
         return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-
-    def _head(self, status: int, content_type: str, length: int, extra: dict[str, str] | None = None) -> None:
-        self._sent = True
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in (extra or {}).items():
-            self.send_header(name, value)
-        self.end_headers()
-
-    def _bytes(self, status: int, data: bytes, content_type: str, extra: dict[str, str] | None = None) -> None:
-        self._head(status, content_type, len(data), {"Cache-Control": "no-store", **(extra or {})})
-        if self.command != "HEAD":
-            self.wfile.write(data)
-
-    def _json(self, status: int, body: Any, extra: dict[str, str] | None = None) -> None:
-        self._bytes(status, json.dumps(body).encode(), "application/json", extra)
-
-    def _file(self, path: pathlib.Path, cache: bool) -> None:
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        with path.open("rb") as source:
-            size = os.fstat(source.fileno()).st_size
-            try:
-                part = parse_range(self.headers.get("Range"), size)
-            except ValueError:
-                self._json(416, {"error": "range outside the file"}, {"Content-Range": f"bytes */{size}"})
-                return
-            first, last = part or (0, size - 1)
-            extra = {"Accept-Ranges": "bytes"}
-            if cache:
-                extra["Cache-Control"] = "private, max-age=86400"
-            if part:
-                extra["Content-Range"] = f"bytes {first}-{last}/{size}"
-            left = last - first + 1
-            self._head(206 if part else 200, content_type, left, extra)
-            if self.command == "HEAD":
-                return
-            source.seek(first)
-            while left > 0:
-                block = source.read(min(left, 256 * 1024))
-                if not block:
-                    self.close_connection = True
-                    return
-                self.wfile.write(block)
-                left -= len(block)

@@ -8,6 +8,7 @@ dependencies = [
     "opencv-python-headless>=5.1.0.95",
     "pillow",
     "pillow-heif",
+    "pychromecast>=14.1.1",
     "scikit-learn",
     "sentence-transformers>=6.3.0",
 ]

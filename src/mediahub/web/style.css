@@ -144,3 +144,19 @@ body.chatting { padding-right: 340px; }
 .inside .link { padding: 0; border: 0; background: none; color: var(--accent); text-align: left; }
 .inside .field { flex: 1; padding: 5px 10px; background: var(--bg); }
 html:has(#viewer[open]) { overflow: hidden; }
+
+#cast { position: absolute; right: 344px; top: 12px; padding: 7px 14px; border: 0; border-radius: 99px; background: rgb(0 0 0 / .6); color: #fff; }
+#cast:disabled { opacity: .7; cursor: default; }
+#tvs { position: absolute; right: 344px; top: 54px; width: 300px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+#tvs p { margin: 0; color: var(--muted); }
+#tvs button { display: block; width: 100%; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: left; overflow-wrap: anywhere; }
+#casting { position: fixed; z-index: 3; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 4px 20px rgb(0 0 0 / .25); }
+#cast-text { flex: 1 1 200px; max-width: 420px; overflow-wrap: anywhere; }
+#casting button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; }
+#casting label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+#cast-at { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+#cast-seek { width: 180px; }
+#cast-volume { width: 90px; }
+#casting input { accent-color: var(--accent); }
+body.on-tv main, body.on-tv #details { padding-bottom: 180px; }
+@media (max-width: 800px) { #cast, #tvs { right: 68px; } #tvs { max-width: calc(100vw - 84px); } }

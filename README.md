@@ -81,6 +81,16 @@ recognition models (~39 MB). After that, `uv run mediahub faces` scans all
 items for faces and assigns names. The server also exposes `/api/people`,
 `/api/status`, and `/face/1` for the web page.
 
+## Casting to a Chromecast
+
+Open a photo or video, press Cast, choose the TV. Previous and next also change
+the TV. Stop casting ends it. While casting, a second small server shares only
+the cast item, only with that TV — the page itself stays on this Mac. Videos a
+Chromecast can't play are converted first. Copies are kept in `data/cast`, at
+most 5 GB. Originals are only read. If no Chromecast is found: same Wi-Fi, and
+System Settings, Privacy & Security, Local Network must allow the app that
+started MediaHub.
+
 ## When Ollama stops answering
 
 If Ollama becomes unavailable the describe stage raises a `RuntimeError` and
