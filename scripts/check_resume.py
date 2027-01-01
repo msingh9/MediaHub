@@ -4,6 +4,9 @@
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_ingest():
@@ -17,7 +20,7 @@ def run_ingest():
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        cwd=".",
+        cwd=ROOT,
     )
     return proc
 
@@ -40,7 +43,7 @@ def print_status():
         [sys.executable, "-m", "mediahub.cli", "status"],
         capture_output=True,
         text=True,
-        cwd=".",
+        cwd=ROOT,
     )
     print("=== status ===")
     print(result.stdout)

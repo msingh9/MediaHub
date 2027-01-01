@@ -1,58 +1,65 @@
 # MediaHub
 
-Find and ingest media (photos and videos) into a local SQLite database.
+A private viewer for your own photos and videos. MediaHub scans the folders you choose, groups pictures that look
+alike, lets you search them in plain words, and shows them on a Chromecast. The analysis runs on your own computer:
+your photos and their descriptions are not uploaded anywhere.
 
-## What it does
+![The Groups view, with a made-up library](docs/groups.png)
 
-MediaHub scans a directory of photos and videos, extracts metadata, generates
-embeddings for similarity search, and uses Ollama to write captions and tags.
-Everything runs locally — no data leaves your Mac.
+- **Groups and graph:** similar pictures together, as rows or as a network you can zoom into
+- **Search and Ask:** keywords, or a conversation such as "videos at the beach", then "only the short ones"
+- **People:** name a face once, and MediaHub looks for the same person everywhere
+- **Cast:** one photo or video, or random photos until you stop
+- **Settings:** themes, including your own, and what to include in the library or on the TV
 
 ## What you need
 
-- [uv](https://github.com/astral-sh/uv) for dependency management
-- [ffmpeg](https://ffmpeg.org/) for video frame extraction
-- [Ollama](https://ollama.com/) with the models listed in `mediahub.toml`
+MediaHub was built and tested on a Mac with Apple silicon and 64 GB of memory. Choosing a folder with a window,
+and a few helper commands, only work on macOS.
+
+- [uv](https://github.com/astral-sh/uv), which also installs Python 3.12 and the packages
+- [ffmpeg](https://ffmpeg.org/), for frames from videos and for converting videos the TV can't play
+- [Ollama](https://ollama.com/) with a model that reads pictures and can call tools. The default in `mediahub.toml`
+  is `qwen3.6:35b-a3b-coding`, which is large; `describe_model` takes another name if you have less memory
+
+Packages and the picture model (`google/embeddinggemma-2`) are downloaded the first time they are needed. The face
+models (about 39 MB) are downloaded when you ask MediaHub to find faces.
+
+## Start
+
+```bash
+uv sync
+uv run mediahub ingest ~/Pictures --limit 20   # try a few files first
+uv run mediahub serve                          # then open http://127.0.0.1:8765
+```
+
+Leave out `--limit` for the whole folder. Describing each picture takes at least a few seconds, so a large library can
+take many hours. You can stop at any time, and the next run carries on. More folders can be added on the Folders page.
+
+The page has no password. It only answers the computer it runs on.
 
 ## Commands
 
 ```bash
-# Scan media, prepare previews, embed, and describe
-uv run python -m mediahub.cli ingest sample-media --limit 10
-
-# Show per-stage counts and errors
-uv run python -m mediahub.cli status
-
-# Clear error rows so assets can be re-processed
-uv run python -m mediahub.cli retry
-
-# Show details for one file
-uv run python -m mediahub.cli show path/to/photo.jpg
-
-# Search by keywords
-uv run python -m mediahub.cli search "sunset beach"
-
-# Find visually similar images
-uv run python -m mediahub.cli similar "mountain lake"
-
-# Cluster similar media into groups
-uv run python -m mediahub.cli cluster
-
-# Start the local HTTP media viewer at http://127.0.0.1:8765 (only reachable from this Mac; stop with Ctrl+C)
-uv run python -m mediahub.cli serve
+uv run mediahub status                 # counts and errors for each stage
+uv run mediahub retry                  # try failed files again at the next ingest
+uv run mediahub show path/to/photo.jpg # everything known about one file
+uv run mediahub search "sunset beach"  # by keywords
+uv run mediahub similar "mountain lake" # by what the pictures look like
+uv run mediahub cluster                # group the library again
+uv run mediahub faces --install        # download the face models and find faces
 ```
 
 ## Where data is stored
 
-The SQLite database lives in `data/mediahub.db` and preview images are written
-to `data/previews/`. The original media files are never modified.
+The SQLite database is `data/mediahub.db`, and small preview images are in `data/previews/`. They hold descriptions,
+names and faces from your library, so don't share the `data` folder. Git ignores it. Your original files are only read.
 
 ## Graph view
 
 The Graph view shows your media as a network of linked nodes. Items are connected
 when their embeddings are visually similar, letting you explore clusters without
-keywords. The `build_graph` function in `graph.py` builds these links from the
-768-dim vectors stored in the `embeddings` table.
+keywords.
 
 ## Ask panel
 
@@ -73,13 +80,6 @@ results so you can find every photo containing a specific person.
 Add folders to scan for new media. MediaHub tracks which folders are listed and
 only reads them — it never modifies your files. You can scan a folder again to
 pick up new or changed files, or remove a folder from the list.
-
-## Face recognition
-
-Run `uv run mediahub faces --install` to download the face detection and
-recognition models (~39 MB). After that, `uv run mediahub faces` scans all
-items for faces and assigns names. The server also exposes `/api/people`,
-`/api/status`, and `/face/1` for the web page.
 
 ## Settings
 
@@ -110,7 +110,7 @@ each TV is playing and can disconnect it, also after MediaHub was restarted.
 Play random photos, also under the TV button, shows photos one after another until
 you stop. They come from your whole library, or from your search if there is one.
 It goes on when the page is closed, and ends when the TV is used for something else.
- While casting, a second small server shares only
+While casting, a second small server shares only
 the cast item, only with that TV — the page itself stays on this Mac. Videos a
 Chromecast can't play are converted first. Copies are kept in `data/cast`, at
 most 5 GB. Originals are only read. If no Chromecast is found: same Wi-Fi, and
@@ -122,3 +122,12 @@ started MediaHub.
 If Ollama becomes unavailable the describe stage raises a `RuntimeError` and
 marks nothing as failed. Restart Ollama, then run `ingest` again — it will
 resume from where it left off.
+
+## Development
+
+```bash
+uv run pytest -q
+```
+
+The tests use made-up files, not your library. `AGENTS.md` holds the standing rules for coding agents, and
+`agentChat/` the instructions that were used to build MediaHub with them, in the order of the phases, tasks and reviews.
