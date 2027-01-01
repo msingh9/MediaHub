@@ -131,3 +131,7 @@ uv run pytest -q
 
 The tests use made-up files, not your library. `AGENTS.md` holds the standing rules for coding agents, and
 `agentChat/` the instructions that were used to build MediaHub with them, in the order of the phases, tasks and reviews.
+
+## License
+
+[MIT](LICENSE). The models and packages that MediaHub downloads have their own licenses.
