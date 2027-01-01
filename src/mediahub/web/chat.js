@@ -63,6 +63,8 @@ async function ask(text) {
         $("talk").scrollTop = $("talk").scrollHeight;
       } else if (event.type === "show") {
         change({ q: "", kind: "", person: "", set: event.set }, true);
+      } else if (event.type === "offer") {
+        add(el("button", { type: "button", className: "idea", textContent: event.count === 1 ? "Show this item" : `Show these ${event.count.toLocaleString()} items`, onclick: () => change({ q: "", kind: "", person: "", set: event.set }, true) }));
       } else {
         ended = true;
         if (event.type === "answer") conversation = event.conversation;

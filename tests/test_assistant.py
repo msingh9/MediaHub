@@ -370,3 +370,52 @@ def test_post_chat_bad_json_400(tmp_path):
     finally:
         s.shutdown()
         t.join(timeout=1)
+
+
+def _call(name, **args):
+    return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+
+
+def _events(tmp_path, *answers, text="only the photos"):
+    conn, ask = _make_conn(tmp_path), _FakeAsk(list(answers))
+    helper = Assistant(_settings(), ask=ask)
+    return helper, list(helper.reply(conn, None, text, [1, 2, 3]))
+
+
+def test_a_forgotten_show_is_reminded(tmp_path):
+    """The model counts but forgets to show: after a reminder the page still changes."""
+    helper, events = _events(tmp_path, _call("narrow", set="all", kind="photo"), {"content": "There are 3."},
+                             _call("show", set="s1"), {"content": "Here are 3 photos."})
+    assert [e["type"] for e in events] == ["step", "step", "show", "answer"]
+    assert helper.result(events[2]["set"]) == [1, 2, 3] and events[-1]["text"] == "Here are 3 photos."
+
+
+def test_a_request_changes_the_page_even_when_the_model_never_shows(tmp_path):
+    helper, events = _events(tmp_path, _call("narrow", set="all", kind="photo"), {"content": "There are 3."}, {"content": "As I said."})
+    assert [e["type"] for e in events] == ["step", "step", "show", "answer"]
+    assert helper.result(events[2]["set"]) == [1, 2, 3] and events[3]["text"] == "There are 3."
+
+
+def test_rejected_items_are_not_forced_on_the_page(tmp_path):
+    _, events = _events(tmp_path, _call("narrow", set="all", kind="photo"), _call("read", set="s1"), {"content": "None fits."}, {"content": "None fits."})
+    assert "show" not in [e["type"] for e in events]
+
+
+def test_video_length_may_have_decimals(tmp_path):
+    from mediahub.assistant import _narrow
+    conn = _make_conn(tmp_path)
+    conn.executemany("UPDATE assets SET kind = 'video', duration_s = ? WHERE id = ?", [(2.0, 1), (2.9, 2), (3.1, 3)])
+    assert _narrow(conn, [1, 2, 3], {"max_seconds": 3}) == [1, 2]
+    assert _narrow(conn, [1, 2, 3], {"min_seconds": 2.5}) == [2, 3]
+
+
+def test_the_result_of_a_question_is_offered(tmp_path):
+    helper, events = _events(tmp_path, _call("narrow", set="all", kind="photo"), {"content": "There are 3."}, {"content": "As I said."},
+                             text="How many photos are there?")
+    assert [e["type"] for e in events] == ["step", "step", "answer", "offer"]
+    assert events[2]["text"] == "There are 3." and helper.result(events[3]["set"]) == [1, 2, 3]
+
+
+def test_nothing_found_needs_no_reminder(tmp_path):
+    _, events = _events(tmp_path, _call("narrow", set="all", kind="video"), {"content": "None."})
+    assert [e["type"] for e in events] == ["step", "step", "answer"]
