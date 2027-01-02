@@ -72,7 +72,9 @@ everything runs on this Mac. No data leaves your machine.
 Name faces you see in your photos and videos. MediaHub detects faces, extracts
 a 128-number vector for each one, and lets you assign names. Once named, the
 system matches other faces automatically and groups similar unnamed faces. You
-can rename, reject, or forget a person at any time. Names appear in search
+can rename, reject, or forget a person at any time. Renaming someone to a name that
+already exists offers to merge the two, and the merged person keeps all their faces.
+"Yes to all" confirms every suggested face at once. Names appear in search
 results so you can find every photo containing a specific person.
 
 ## Folders

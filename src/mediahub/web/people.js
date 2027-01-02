@@ -85,34 +85,48 @@ function faceWork(status, signal, again) {
   return box;
 }
 
-async function loadPerson(signal) {
+async function loadPerson(signal, news = "") {
   const [person, all] = await Promise.all([getJson("/api/people/" + state.person, signal), getJson("/api/people", signal)]);
   if (signal.aborted) return;
-  const body = { person: person.id }, again = () => { if (!signal.aborted) return loadPerson(signal); };
+  const body = { person: person.id };
+  const again = (answer) => {
+    const moved = (answer?.moved || []).map((who) => `${who.count.toLocaleString()} from ${who.name}`).join(", ");
+    if (!signal.aborted) return loadPerson(signal, moved && `Also moved to ${person.name}, because they look more alike now: ${moved}.`);
+  };
   const back = () => change({ view: "people", person: "" }, true);
   const input = el("input", { className: "field", value: person.name, maxLength: 80, autocomplete: "off" });
   input.setAttribute("aria-label", "Name");
   const rename = el("form", { className: "row" }, input, el("button", { className: "plain", textContent: "Rename" }));
-  rename.onsubmit = (event) => { event.preventDefault(); attempt(rename, { do: "rename", ...body, name: input.value }, again); };
   const remove = el("div", { className: "row" });
   const ask = () => remove.replaceChildren(button("Remove this name", () => remove.replaceChildren(
     el("span", { textContent: `Remove ${person.name}? The faces become unnamed again.` }),
     button("Remove", () => attempt(remove, { do: "forget", ...body }, back)), button("Keep", ask))));
   ask();
-  const list = (title, note, faces, choices) => faces.length ? [el("section", {},
+  rename.onsubmit = (event) => {
+    event.preventDefault();
+    const name = input.value.trim().replace(/\s+/g, " ").toLowerCase();
+    const other = all.people.find((one) => one.id !== person.id && one.name.toLowerCase() === name);
+    if (!other) return attempt(rename, { do: "rename", ...body, name: input.value }, again);
+    remove.replaceChildren(el("span", { textContent: `There is already someone called ${other.name} (${items(other.items)}). Are they the same person?` }),
+      button("Yes, merge them", () => attempt(remove, { do: "merge", ...body, into: other.id }, () => change({ view: "people", person: String(other.id) }, true)), true),
+      button("No", ask));
+  };
+  const list = (title, note, faces, choices, extra) => faces.length ? [el("section", {},
     el("div", { className: "bar" }, el("h2", { textContent: title }), el("span", { className: "count", textContent: faces.length })),
-    el("p", { className: "note", textContent: note }),
+    el("p", { className: "note", textContent: note }), ...(extra ? [extra] : []),
     el("div", { className: "faces" }, ...faces.map((id) => {
       const box = el("div", { className: "pick" }, el("div", { className: "face" }, el("img", { loading: "lazy", alt: "", src: `/face/${id}` })));
       box.append(el("div", { className: "row" }, ...choices.map(([text, action]) => el("button", { type: "button", textContent: text, onclick: () => attempt(box, action(id), again) }))));
       return box;
     })))] : [];
   const yes = ["Yes", (id) => ({ do: "name", name: person.name, faces: [id] })], no = ["No", (id) => ({ do: "not", ...body, faces: [id] })];
+  const everyone = el("div", { className: "row" }, button(`Yes to all ${person.maybe.length}`, () => attempt(everyone, { do: "name", name: person.name, faces: person.maybe }, again)));
   $("groups").replaceChildren(nameList(all.people),
     el("div", { className: "row" }, button("‹ All people", back)),
+    ...(news ? [el("p", { className: "note", role: "status", textContent: news })] : []),
     el("section", {}, el("div", { className: "bar" }, el("h2", { textContent: person.name })),
       el("div", { className: "row" }, button(`Show ${items(person.items)}`, () => { change({ view: "", q: "", kind: "", set: "", person: String(person.id) }, true); scrollTo(0, 0); }, true)), rename, remove),
-    ...list(`Is this ${person.name}?`, "These look similar, but not enough to be sure.", person.maybe, [yes, no]),
+    ...list(`Is this ${person.name}?`, "These look similar, but not enough to be sure.", person.maybe, [yes, no], person.maybe.length > 1 && everyone),
     ...list("Found by MediaHub", "These got the name by themselves. Your answers make the next matches better.", person.auto, [yes, no]),
     ...list("Confirmed by you", "", person.confirmed, [["Not them", no[1]]]));
 }

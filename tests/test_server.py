@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import pathlib
 import sqlite3
+import struct
 import time
 import threading
 
@@ -493,3 +494,24 @@ def test_face_1_returns_200_or_404(server):
     srv, port, tmp = server
     status, _ = _get(port, "/face/1")
     assert status in (200, 404)
+
+
+def test_merge_over_http(server):
+    """Two names become one person, and naming tells who lost faces."""
+    _, port, tmp = server
+    c = sqlite3.connect(str(tmp / "mediahub.db"))
+    for frame, filled in enumerate((0, 1)):
+        vector = struct.pack("<128f", *[float(i == filled) for i in range(128)])
+        c.execute("INSERT INTO faces (asset_id, frame, x, y, w, h, size_px, score, vector) VALUES (1, ?, 0, 0, 0.1, 0.1, 30, 0.9, ?)", (frame, vector))
+    c.commit()
+    c.close()
+    def post(**body):
+        status, answer = _post_action(port, json.dumps(body).encode())
+        return status, json.loads(answer)
+    status, answer = post(do="name", name="Ann", faces=[1])
+    assert status == 200 and answer["moved"] == []
+    ann, bea = answer["person"], post(do="name", name="Bea", faces=[2])[1]["person"]
+    assert post(do="merge", person=bea)[0] == 409 and post(do="merge", person=bea, into=bea)[0] == 409
+    assert post(do="merge", person=bea, into=ann) == (200, {"person": ann})
+    people = json.loads(_get(port, "/api/people")[1])["people"]
+    assert [(p["id"], p["name"]) for p in people] == [(ann, "Ann")]

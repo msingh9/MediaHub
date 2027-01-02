@@ -148,13 +148,22 @@ class _Handler(Sender):
             with connection(data_dir / "mediahub.db") as conn:
                 conn.execute("PRAGMA busy_timeout = 30000")
                 if what == "name":
+                    before = dict(conn.execute("SELECT id, person_id FROM faces WHERE source = 'auto'"))
                     answer["person"] = people.give_name(conn, ask.get("name"), chosen, without)
+                    answer["moved"] = people.moved(conn, before, answer["person"])
                 elif what == "not" and number:
                     people.not_this(conn, number, chosen)
                 elif what == "ignore":
                     people.ignore(conn, chosen)
                 elif what == "rename" and number:
                     people.rename(conn, number, ask.get("name"))
+                elif what == "merge" and number:
+                    into = ask.get("into")
+                    if type(into) is not int:
+                        raise people.Problem("That did not work.")
+                    people.merge(conn, number, into)
+                    choices.forget(conn, "person", number)
+                    answer["person"] = into
                 elif what == "forget" and number:
                     people.forget(conn, number)
                     choices.forget(conn, "person", number)

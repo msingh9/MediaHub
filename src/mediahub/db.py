@@ -6,7 +6,7 @@ import pathlib
 import sqlite3
 from contextlib import contextmanager
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _SCHEMA = """\
 CREATE TABLE IF NOT EXISTS assets (
@@ -116,7 +116,8 @@ CREATE TABLE IF NOT EXISTS faces (
     person_id INTEGER REFERENCES people(id),
     source TEXT CHECK (source IN ('user', 'auto')),    -- who gave the name
     ignored INTEGER NOT NULL DEFAULT 0,
-    group_id INTEGER                                   -- unnamed faces that look alike
+    group_id INTEGER,                                  -- unnamed faces that look alike
+    look INTEGER NOT NULL DEFAULT 0                    -- a merged person has several sets of confirmed faces
 );
 CREATE INDEX IF NOT EXISTS faces_asset ON faces(asset_id);
 CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
@@ -190,6 +191,8 @@ def init_db(db_path: pathlib.Path) -> None:
             conn.execute("DROP TABLE search")
             conn.execute(_statement("CREATE VIRTUAL TABLE IF NOT EXISTS search"))
             conn.executemany("INSERT INTO search (rowid, caption, tags, visible_text, people) VALUES (?, ?, ?, ?, '')", rows)
+        if "look" not in [row[1] for row in conn.execute("PRAGMA table_info(faces)")]:
+            conn.execute("ALTER TABLE faces ADD COLUMN look INTEGER NOT NULL DEFAULT 0")
         if "'faces'" not in conn.execute("SELECT sql FROM sqlite_master WHERE name = 'stage_status'").fetchone()[0]:
             conn.execute("ALTER TABLE stage_status RENAME TO old_stage_status")
             conn.execute(_statement("CREATE TABLE IF NOT EXISTS stage_status"))

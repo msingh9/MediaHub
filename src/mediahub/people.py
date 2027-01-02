@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 import numpy as np
@@ -46,24 +46,40 @@ def refresh_search(conn: sqlite3.Connection, asset_ids: list[int]) -> None:
 
 # ---- matching ----
 
+def _looks(conn: sqlite3.Connection, person_id: int | None = None) -> dict[tuple[int, int], tuple[np.ndarray, int]]:
+    """Per (person, look): the average of the faces the user confirmed, and how many there are.
+
+    A person usually has one look. Merging two names keeps both, because one average of two
+    different sets of faces fits neither of them well.
+    """
+    rows = conn.execute("SELECT person_id, look, vector FROM faces WHERE source = 'user' AND (? IS NULL OR person_id = ?) "
+                        "ORDER BY person_id, look, id", (person_id, person_id)).fetchall()
+    grouped: dict[tuple[int, int], list[tuple]] = defaultdict(list)
+    for row in rows:
+        grouped[row[0], row[1]].append(row)
+    result = {}
+    for key, mine in grouped.items():
+        average = _vectors(mine).mean(axis=0)
+        result[key] = average / max(float(np.linalg.norm(average)), 1e-6), len(mine)
+    return result
+
+
 def _scores(conn: sqlite3.Connection, rows: list[tuple]) -> tuple[list[int], np.ndarray]:
     """People ids, and how much each face (id, ..., vector) looks like each person.
 
     Only faces the user confirmed count as examples, so mistakes can't spread.
     """
-    known = conn.execute("SELECT person_id, vector FROM faces WHERE source = 'user' ORDER BY person_id, id").fetchall()
-    people = sorted({row[0] for row in known})
-    if not known or not rows:
+    looks = _looks(conn)
+    people = sorted({person for person, _ in looks})
+    if not looks or not rows:
         return people, np.zeros((len(rows), len(people)), dtype=np.float32)
-    examples, owner = _vectors(known), np.array([row[0] for row in known])
     vectors = _vectors(rows)
-    columns = []
-    for person in people:
-        mine = examples[owner == person]
-        average = mine.mean(axis=0)
+    columns: dict[int, np.ndarray] = {}
+    for (person, _), (average, count) in looks.items():
         # An average of several faces is a smoother target that strangers reach more easily, so ask for more.
-        columns.append(vectors @ (average / max(float(np.linalg.norm(average)), 1e-6)) - 0.07 * min(len(mine) - 1, 4) / 4)
-    scores = np.stack(columns, axis=1)
+        mine = vectors @ average - 0.07 * min(count - 1, 4) / 4
+        columns[person] = np.maximum(columns[person], mine) if person in columns else mine
+    scores = np.stack([columns[person] for person in people], axis=1)
     row_of, column_of = {row[0]: i for i, row in enumerate(rows)}, {p: i for i, p in enumerate(people)}
     for face, person in conn.execute("SELECT face_id, person_id FROM face_rejections"):
         if face in row_of and person in column_of:
@@ -212,6 +228,26 @@ def _reject(conn: sqlite3.Connection, faces: list[int], person_id: int) -> None:
     conn.executemany("INSERT OR IGNORE INTO face_rejections (face_id, person_id) VALUES (?, ?)", [(f, person_id) for f in faces])
 
 
+def _nearest_looks(conn: sqlite3.Connection, person_id: int, faces: list[int]) -> list[tuple[int, int]]:
+    """(look, face) for each face that is newly confirmed for this person: the look it is most like."""
+    looks = _looks(conn, person_id)
+    rows = conn.execute("SELECT id, vector FROM faces WHERE id IN (SELECT value FROM json_each(?)) "
+                        "AND NOT (person_id IS ? AND source IS 'user')", (json.dumps(faces), person_id)).fetchall()
+    if not rows or not looks:
+        return [(0, row[0]) for row in rows]
+    numbers = [look for _, look in looks]
+    best = (_vectors(rows) @ np.stack([average for average, _ in looks.values()], axis=1)).argmax(axis=1)
+    return [(numbers[i], row[0]) for i, row in zip(best.tolist(), rows)]
+
+
+def moved(conn: sqlite3.Connection, before: dict[int, int], person_id: int) -> list[dict[str, Any]]:
+    """Who lost automatic faces to this person, given the automatic faces before. Most faces first."""
+    now = {face for face, in conn.execute("SELECT id FROM faces WHERE person_id = ?", (person_id,))}
+    lost = Counter(person for face, person in before.items() if face in now and person != person_id)
+    called = dict(names(conn))
+    return [{"name": called[person], "count": count} for person, count in lost.most_common() if person in called]
+
+
 def give_name(conn: sqlite3.Connection, name: Any, faces: list[int], without: list[int]) -> int:
     """Name these faces. An existing name gets more examples. Returns the person id."""
     text, faces, without = clean_name(name), _expand(conn, faces), _expand(conn, without)
@@ -220,6 +256,7 @@ def give_name(conn: sqlite3.Connection, name: Any, faces: list[int], without: li
         raise Problem("Choose at least one face.")
     row = conn.execute("SELECT id FROM people WHERE name = ? COLLATE NOCASE", (text,)).fetchone()
     person_id = row[0] if row else conn.execute("INSERT INTO people (name, created_at) VALUES (?, ?)", (text, _now())).lastrowid
+    conn.executemany("UPDATE faces SET look = ? WHERE id = ?", _nearest_looks(conn, person_id, faces))
     conn.executemany("UPDATE faces SET person_id = ?, source = 'user', ignored = 0 WHERE id = ?", [(person_id, f) for f in faces])
     conn.executemany("DELETE FROM face_rejections WHERE face_id = ? AND person_id = ?", [(f, person_id) for f in faces])
     _reject(conn, without, person_id)
@@ -231,14 +268,14 @@ def give_name(conn: sqlite3.Connection, name: Any, faces: list[int], without: li
 def not_this(conn: sqlite3.Connection, person_id: int, faces: list[int]) -> None:
     faces = _expand(conn, faces)
     _reject(conn, faces, person_id)
-    conn.executemany("UPDATE faces SET person_id = NULL, source = NULL WHERE id = ? AND person_id = ?", [(f, person_id) for f in faces])
+    conn.executemany("UPDATE faces SET person_id = NULL, source = NULL, look = 0 WHERE id = ? AND person_id = ?", [(f, person_id) for f in faces])
     refresh_search(conn, _assets(conn, faces))
     match(conn)
 
 
 def ignore(conn: sqlite3.Connection, faces: list[int]) -> None:
     faces = _expand(conn, faces)
-    conn.executemany("UPDATE faces SET ignored = 1, person_id = NULL, source = NULL WHERE id = ?", [(f,) for f in faces])
+    conn.executemany("UPDATE faces SET ignored = 1, person_id = NULL, source = NULL, look = 0 WHERE id = ?", [(f,) for f in faces])
     refresh_search(conn, _assets(conn, faces))
 
 
@@ -250,10 +287,26 @@ def rename(conn: sqlite3.Connection, person_id: int, name: Any) -> None:
     refresh_search(conn, _assets_of(conn, person_id))
 
 
+def merge(conn: sqlite3.Connection, person_id: int, into: int) -> None:
+    """Two names are one person: everything of the first goes to the second, whose name stays."""
+    if person_id == into or not {person_id, into} <= {number for number, _ in names(conn)}:
+        raise Problem("That did not work.")
+    assets = _assets_of(conn, person_id)
+    free = conn.execute("SELECT coalesce(max(look), -1) + 1 FROM faces WHERE person_id = ? AND source = 'user'", (into,)).fetchone()[0]
+    conn.execute("UPDATE faces SET look = look + ? WHERE person_id = ? AND source = 'user'", (free, person_id))
+    conn.execute("UPDATE faces SET person_id = ? WHERE person_id = ?", (into, person_id))
+    conn.execute("INSERT OR IGNORE INTO face_rejections (face_id, person_id) SELECT face_id, ? FROM face_rejections WHERE person_id = ?", (into, person_id))
+    conn.execute("DELETE FROM face_rejections WHERE person_id = ?", (person_id,))
+    conn.execute("DELETE FROM face_rejections WHERE person_id = ? AND face_id IN (SELECT id FROM faces WHERE person_id = ? AND source = 'user')", (into, into))
+    conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
+    refresh_search(conn, assets)
+    match(conn)
+
+
 def forget(conn: sqlite3.Connection, person_id: int) -> None:
     """Remove the name. The faces go back to the unnamed ones."""
     assets = _assets_of(conn, person_id)
-    conn.execute("UPDATE faces SET person_id = NULL, source = NULL WHERE person_id = ?", (person_id,))
+    conn.execute("UPDATE faces SET person_id = NULL, source = NULL, look = 0 WHERE person_id = ?", (person_id,))
     conn.execute("DELETE FROM face_rejections WHERE person_id = ?", (person_id,))
     conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
     refresh_search(conn, assets)

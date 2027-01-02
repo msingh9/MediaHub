@@ -21,6 +21,12 @@ function readAddress() {
   state.set = params.get("set") || "";
   state.view = ["graph", ...PAGES].includes(params.get("view")) ? params.get("view") : "";
   state.person = /^\d+$/.test(params.get("person") || "") ? params.get("person") : "";
+  leaveSearch();
+}
+
+// These pages do not search, so the box must not show words that have nothing to do with them.
+function leaveSearch() {
+  if (PAGES.includes(state.view)) state.q = state.set = "";
 }
 
 function query(extra = {}) {
@@ -37,6 +43,7 @@ function change(update, newStep) {
   // Filters belong to the pictures, so they lead back to them.
   if (!("view" in update) && PAGES.includes(state.view)) update = { person: "", ...update, view: "" };
   Object.assign(state, update);
+  leaveSearch();
   history[newStep ? "pushState" : "replaceState"](null, "", "/" + query({ view: state.view }));
   load();
 }
