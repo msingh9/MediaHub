@@ -26,7 +26,7 @@ async function loadGraph(signal) {
     const angle = group.items.length * 2.39996, far = 8 * Math.sqrt(group.items.length);
     const ratio = Math.min(Math.max(item.width && item.height ? item.width / item.height : 1, 0.5), 2);
     const node = {
-      ...item, group, near: [], vx: 0, vy: 0,
+      ...item, group, near: [], pulls: 0, vx: 0, vy: 0,
       x: old ? old.x : Math.cos(group.angle) * group.far + Math.cos(angle) * far,
       y: old ? old.y : Math.sin(group.angle) * group.far + Math.sin(angle) * far,
       w: SIZE * Math.sqrt(ratio), h: SIZE / Math.sqrt(ratio),
@@ -35,7 +35,7 @@ async function loadGraph(signal) {
     return node;
   });
   const links = data.links.map(([a, b, score]) => ({ a: nodes[a], b: nodes[b], score }));
-  for (const { a, b } of links) { a.near.push(b); b.near.push(a); }
+  for (const { a, b } of links) { a.near.push(b); b.near.push(a); if (a.group === b.group) { a.pulls++; b.pulls++; } }
   graph = { nodes, links, groups: [...groups.values()], heat: 1, moved: false };
   hover = drag = null;
   $("hint").hidden = true;
@@ -83,7 +83,7 @@ function fillThumbs(signal) {
 
 /* ---- movement ---- */
 
-/* One step of the layout: nodes push each other away, links and groups pull together. */
+/* One step of the layout: nodes push each other away, groups and the links inside them pull together. Links between groups do not pull, or the groups would lie on top of each other. */
 function settle() {
   const { nodes, links, groups } = graph, heat = graph.heat;
   for (const group of groups) {
@@ -106,8 +106,9 @@ function settle() {
     }
   }
   for (const { a, b } of links) {
+    if (a.group !== b.group) continue;
     const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
-    const pull = heat * 0.6 * (d - SIZE * 1.8) / d / Math.min(a.near.length, b.near.length);
+    const pull = heat * 0.6 * (d - SIZE * 1.8) / d / Math.min(a.pulls, b.pulls);
     a.vx += dx * pull * 0.5; a.vy += dy * pull * 0.5;
     b.vx -= dx * pull * 0.5; b.vy -= dy * pull * 0.5;
   }
@@ -173,7 +174,8 @@ function draw() {
     pen.strokeStyle = colour; pen.globalAlpha = alpha; pen.lineWidth = thick / zoom;
     pen.stroke();
   };
-  strokes(graph.links, ink("--muted"), lit ? 0.15 : 0.55, 1);
+  strokes(graph.links.filter(({ a, b }) => a.group === b.group), ink("--muted"), lit ? 0.15 : 0.55, 1);
+  strokes(graph.links.filter(({ a, b }) => a.group !== b.group), ink("--muted"), lit ? 0.05 : 0.15, 1);
   if (hover) strokes(hover.near.map((b) => ({ a: hover, b })), ink("--accent"), 1, 2);
 
   const paint = (node) => {
